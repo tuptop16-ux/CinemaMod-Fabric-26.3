@@ -150,6 +150,7 @@ public class CefInitMixin {
 
     @Inject(at = @At("HEAD"), method = "main", remap = false)
     private static void cefInit(String[] args, CallbackInfo info) {
+        System.setProperty("java.awt.headless", "false");
         Platform platform = Platform.getPlatform();
 
         File librariesDir;

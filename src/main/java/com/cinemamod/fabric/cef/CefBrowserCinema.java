@@ -21,12 +21,18 @@ public class CefBrowserCinema implements CefRenderHandler {
 
     private final CefBrowser browser;
     public final CefBrowserCinemaRenderer renderer;
-    private final Component dummyComponent = new Canvas();
+    private final Component dummyComponent = new Component() {};
     private final Rectangle browserRect = new Rectangle(0, 0, 800, 600);
 
     public CefBrowserCinema(CefClient client, String url, boolean transparent, CefRequestContext context) {
+        this(client, url, transparent, context, 800, 600);
+    }
+
+    public CefBrowserCinema(CefClient client, String url, boolean transparent, CefRequestContext context, int width, int height) {
         this.renderer = new CefBrowserCinemaRenderer(transparent);
+        this.browserRect.setBounds(0, 0, Math.max(1, width), Math.max(1, height));
         CefBrowserSettings settings = new CefBrowserSettings();
+        settings.sharedTexturesEnabled = false;
         CinemaModClient modClient = CinemaModClient.getInstance();
         if (modClient != null && modClient.getVideoSettings() != null) {
             settings.windowless_frame_rate = modClient.getVideoSettings().getBrowserRefreshRate();

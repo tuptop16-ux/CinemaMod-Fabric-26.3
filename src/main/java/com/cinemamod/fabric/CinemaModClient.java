@@ -46,6 +46,7 @@ public class CinemaModClient implements ClientModInitializer {
     private VideoSettings videoSettings;
     private VideoListManager videoListManager;
     private VideoQueue videoQueue;
+    private int pendingReadyTicks = -1;
 
     public VideoServiceManager getVideoServiceManager() {
         return videoServiceManager;
@@ -111,8 +112,14 @@ public class CinemaModClient implements ClientModInitializer {
             }
         });
 
-        // Prevent accidental Q-drop while actively watching a cinema screen
+        // Prevent accidental Q-drop while actively watching a cinema screen & send delayed client_ready sync
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            if (pendingReadyTicks > 0) {
+                pendingReadyTicks--;
+                if (pendingReadyTicks == 0 && client.getConnection() != null) {
+                    NetworkUtil.sendClientReadyPacket();
+                }
+            }
             if (screenManager.hasActiveScreen() && client.options != null) {
                 while (client.options.keyDrop.consumeClick()) {
                     // swallow accidental drops while watching
@@ -120,8 +127,15 @@ public class CinemaModClient implements ClientModInitializer {
             }
         });
 
+        // Notify server immediately on join and again 40 ticks later after shaders/chunks settle
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> client.execute(() -> {
+            NetworkUtil.sendClientReadyPacket();
+            pendingReadyTicks = 40;
+        }));
+
         // Cleanup everything cleanly on server disconnect
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
+            pendingReadyTicks = -1;
             screenManager.unloadAll();
             previewScreenManager.unloadAll();
             videoServiceManager.unregisterAll();

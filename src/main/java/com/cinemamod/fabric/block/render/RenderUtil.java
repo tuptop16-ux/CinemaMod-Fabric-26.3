@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -118,7 +119,10 @@ public final class RenderUtil {
             int b,
             int a
     ) {
-        collector.submitCustomGeometry(poseStack, RenderTypes.entityTranslucent(textureId), (pose, vc) -> {
+        RenderType renderType = (a >= 255)
+                ? RenderTypes.entityCutout(textureId)
+                : RenderTypes.entityTranslucent(textureId);
+        collector.submitCustomGeometry(poseStack, renderType, (pose, vc) -> {
             emitVertex(vc, pose, 0.0f, -1.0f, 0.0f, r, g, b, a, 0.0f, 1.0f);
             emitVertex(vc, pose, 1.0f, -1.0f, 0.0f, r, g, b, a, 1.0f, 1.0f);
             emitVertex(vc, pose, 1.0f, 0.0f, 0.0f, r, g, b, a, 1.0f, 0.0f);

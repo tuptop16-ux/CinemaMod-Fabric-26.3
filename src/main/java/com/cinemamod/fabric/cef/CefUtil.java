@@ -6,6 +6,8 @@ import com.cinemamod.fabric.screen.Screen;
 import org.cef.CefApp;
 import org.cef.CefClient;
 import org.cef.CefSettings;
+import org.cef.browser.CefBrowser;
+import org.cef.handler.CefDisplayHandlerAdapter;
 
 import java.io.File;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,9 +33,10 @@ public final class CefUtil {
             }
 
             String[] cefSwitches = new String[]{
+                    "--disable-gpu",
+                    "--disable-gpu-compositing",
                     "--autoplay-policy=no-user-gesture-required",
                     "--disable-web-security",
-                    "--enable-widevine-cdm",
                     "--disable-features=MediaSessionService",
                     "--user-data-dir=" + instanceDir.getAbsolutePath()
             };
@@ -56,11 +59,24 @@ public final class CefUtil {
             if (helperExe.exists()) {
                 cefSettings.browser_subprocess_path = helperExe.getAbsolutePath();
             }
-            cefSettings.background_color = cefSettings.new ColorType(0, 0, 0, 0);
+            cefSettings.background_color = cefSettings.new ColorType(255, 0, 0, 0);
 
             cefAppInstance = CefApp.getInstance(cefSwitches, cefSettings, jcefDir);
             cefClientInstance = cefAppInstance.createClient();
             cefClientInstance.addLoadHandler(new CefBrowserCinemaLoadHandler());
+            cefClientInstance.addDisplayHandler(new CefDisplayHandlerAdapter() {
+                @Override
+                public boolean onConsoleMessage(
+                        CefBrowser browser,
+                        CefSettings.LogSeverity level,
+                        String message,
+                        String source,
+                        int line
+                ) {
+                    CinemaMod.LOGGER.info("[CinemaMod-JS][" + level + "] " + message + " (" + source + ":" + line + ")");
+                    return false;
+                }
+            });
 
             Runtime.getRuntime().addShutdownHook(new Thread(CefUtil::dispose, "cinemamod-cef-shutdown"));
             init = true;
@@ -104,23 +120,25 @@ public final class CefUtil {
 
     public static CefBrowserCinema createBrowser(String startUrl, int widthPx, int heightPx) {
         if (!init || cefClientInstance == null) return null;
-        CefBrowserCinema browser = new CefBrowserCinema(cefClientInstance, startUrl, false, null);
+        int w = Math.max(16, widthPx);
+        int h = Math.max(16, heightPx);
+        CefBrowserCinema browser = new CefBrowserCinema(cefClientInstance, startUrl, false, null, w, h);
         browser.setCloseAllowed();
         browser.createImmediately();
-        browser.resize(widthPx, heightPx);
+        browser.resize(w, h);
         return browser;
     }
 
     public static CefBrowserCinema createBrowser(String startUrl, Screen screen) {
         if (!init || cefClientInstance == null) return null;
-        CefBrowserCinema browser = new CefBrowserCinema(cefClientInstance, startUrl, true, null);
-        browser.setCloseAllowed();
-        browser.createImmediately();
         float widthBlocks = Math.max(1f, screen.getWidth());
         float heightBlocks = Math.max(1f, screen.getHeight());
         float scale = widthBlocks / heightBlocks;
-        int height = CinemaModClient.getInstance().getVideoSettings().getBrowserResolution();
+        int height = Math.max(16, CinemaModClient.getInstance().getVideoSettings().getBrowserResolution());
         int width = Math.max(16, (int) Math.floor(height * scale));
+        CefBrowserCinema browser = new CefBrowserCinema(cefClientInstance, startUrl, false, null, width, height);
+        browser.setCloseAllowed();
+        browser.createImmediately();
         browser.resize(width, height);
         return browser;
     }

@@ -93,6 +93,7 @@ public final class NetworkUtil {
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_QUEUE_VOTE;
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_QUEUE_REMOVE;
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_SHOW_VIDEO_TIMELINE;
+    private static CustomPacketPayload.Type<RawPayload> CHANNEL_CLIENT_READY;
 
     public static void registerPayloadsAndReceivers() {
         CHANNEL_SERVICES = registerS2C("services");
@@ -112,6 +113,7 @@ public final class NetworkUtil {
         CHANNEL_VIDEO_QUEUE_VOTE = registerC2S("video_queue_vote");
         CHANNEL_VIDEO_QUEUE_REMOVE = registerC2S("video_queue_remove");
         CHANNEL_SHOW_VIDEO_TIMELINE = registerC2S("show_video_timeline");
+        CHANNEL_CLIENT_READY = registerC2S("client_ready");
 
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_SERVICES, (payload, context) ->
                 context.client().execute(() -> {
@@ -122,6 +124,7 @@ public final class NetworkUtil {
                         for (int i = 0; i < length; i++) {
                             cd.getVideoServiceManager().register(new VideoService().fromBytes(buf));
                         }
+                        CinemaMod.LOGGER.info("[CinemaMod] Received SERVICES packet (" + length + " services)");
                     } finally {
                         buf.release();
                     }
@@ -138,6 +141,7 @@ public final class NetworkUtil {
                             screens.add(new Screen().fromBytes(buf));
                         }
                         cd.getScreenManager().syncScreens(screens);
+                        CinemaMod.LOGGER.info("[CinemaMod] Received SCREENS packet (" + length + " screens)");
                     } finally {
                         buf.release();
                     }
@@ -151,6 +155,7 @@ public final class NetworkUtil {
                         BlockPos pos = new BlockPos(buf.readInt(), buf.readInt(), buf.readInt());
                         Screen screen = cd.getScreenManager().getScreen(pos);
                         if (screen == null) {
+                            CinemaMod.LOGGER.warning("[CinemaMod] LOAD_SCREEN 대상 스크린을 찾을 수 없음: " + pos);
                             return;
                         }
                         Video video = new Video().fromBytes(buf);
@@ -158,6 +163,8 @@ public final class NetworkUtil {
                             CinemaMod.LOGGER.warning("[CinemaMod] loadVideo 실패: video 파싱 오류");
                             return;
                         }
+                        CinemaMod.LOGGER.info("[CinemaMod] Loading video on screen " + pos + ": "
+                                + video.getVideoInfo().getTitle() + " (" + video.getVideoInfo().getId() + ")");
                         screen.loadVideo(video);
                     } finally {
                         buf.release();
@@ -284,6 +291,11 @@ public final class NetworkUtil {
     public static void sendShowVideoTimelinePacket() {
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         sendRaw(CHANNEL_SHOW_VIDEO_TIMELINE, buf);
+    }
+
+    public static void sendClientReadyPacket() {
+        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+        sendRaw(CHANNEL_CLIENT_READY, buf);
     }
 
 }

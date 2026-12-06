@@ -20,12 +20,16 @@ public class CefBrowserCinemaLoadHandler implements CefLoadHandler {
 
     @Override
     public void onLoadEnd(CefBrowser browser, CefFrame frame, int httpStatusCode) {
+        if (frame == null || !frame.isMain()) {
+            return;
+        }
         Screen screen = CinemaModClient.getInstance().getScreenManager().getScreen(browser.getIdentifier());
 
         if (screen == null) {
             return;
         }
 
+        CinemaMod.LOGGER.info("[CinemaMod] Main frame loaded (" + httpStatusCode + "): " + browser.getURL());
         screen.startVideo();
 
         if (screen.isMuted()) {

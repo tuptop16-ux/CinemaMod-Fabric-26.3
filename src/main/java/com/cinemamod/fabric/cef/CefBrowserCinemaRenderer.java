@@ -31,6 +31,8 @@ public class CefBrowserCinemaRenderer {
     private int uploadedWidth;
     private int uploadedHeight;
     private boolean textureRegistered;
+    private boolean loggedFirstPaint;
+    private boolean loggedNonBlackFrame;
 
     protected CefBrowserCinemaRenderer(boolean transparent) {
         this.transparent = transparent;
@@ -116,12 +118,16 @@ public class CefBrowserCinemaRenderer {
         }
 
         int idx = 0;
+        boolean hasNonBlack = false;
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int b = bgra[idx] & 0xFF;
                 int g = bgra[idx + 1] & 0xFF;
                 int r = bgra[idx + 2] & 0xFF;
                 int a = transparent ? (bgra[idx + 3] & 0xFF) : 0xFF;
+                if (!hasNonBlack && (r > 8 || g > 8 || b > 8)) {
+                    hasNonBlack = true;
+                }
                 // NativeImage.setPixelABGR expects 0xAABBGGRR
                 int abgr = (a << 24) | (b << 16) | (g << 8) | r;
                 nativeImage.setPixelABGR(x, y, abgr);
@@ -130,6 +136,15 @@ public class CefBrowserCinemaRenderer {
         }
 
         dynamicTexture.upload();
+
+        if (!loggedFirstPaint) {
+            loggedFirstPaint = true;
+            CinemaMod.LOGGER.info("[CinemaMod] First CEF onPaint uploaded (" + w + "x" + h + ") -> " + textureId);
+        }
+        if (hasNonBlack && !loggedNonBlackFrame) {
+            loggedNonBlackFrame = true;
+            CinemaMod.LOGGER.info("[CinemaMod] First non-black video frame uploaded (" + w + "x" + h + ") -> " + textureId);
+        }
     }
 
     private void releaseTextureOnClientThread(Minecraft client) {
