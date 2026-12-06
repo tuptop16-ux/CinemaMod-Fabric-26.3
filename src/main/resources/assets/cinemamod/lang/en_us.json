@@ -1,0 +1,20 @@
+{
+  "key.category.cinemamod.keybinds": "CinemaMod",
+  "category.cinemamod.keybinds": "CinemaMod",
+  "key.cinemamod.openvideoqueue": "Open Video Queue",
+  "key.cinemamod.openrequestbrowser": "Open Request Browser",
+  "gui.cinemamod.queue.title": "Video Queue",
+  "gui.cinemamod.queue.header": "Video Queue - %s entries",
+  "gui.cinemamod.queue.empty": "No videos queued",
+  "gui.cinemamod.queue.up_next": "UP NEXT ->",
+  "gui.cinemamod.settings.title": "Video Settings",
+  "gui.cinemamod.settings.volume": "Volume: %s%%",
+  "gui.cinemamod.settings.mute_alt_tab": "Mute video while alt-tabbed",
+  "gui.cinemamod.settings.hide_crosshair": "Hide crosshair while video playing",
+  "gui.cinemamod.settings.resolution": "Screen resolution: %sp",
+  "gui.cinemamod.settings.refresh_rate": "Screen refresh rate: %s fps",
+  "gui.cinemamod.history.title": "Video History",
+  "gui.cinemamod.browser.title": "Video Request Browser",
+  "gui.cinemamod.browser.request": "Request",
+  "gui.cinemamod.browser.unavailable": "Browser engine (JCEF) is not initialized."
+}

@@ -1,0 +1,20 @@
+{
+  "key.category.cinemamod.keybinds": "CinemaMod 시네마모드",
+  "category.cinemamod.keybinds": "CinemaMod 시네마모드",
+  "key.cinemamod.openvideoqueue": "영상 대기열 열기",
+  "key.cinemamod.openrequestbrowser": "영상 요청 브라우저 열기",
+  "gui.cinemamod.queue.title": "영상 대기열",
+  "gui.cinemamod.queue.header": "영상 대기열 - %s개",
+  "gui.cinemamod.queue.empty": "대기 중인 영상이 없습니다",
+  "gui.cinemamod.queue.up_next": "다음 영상 ->",
+  "gui.cinemamod.settings.title": "비디오 설정",
+  "gui.cinemamod.settings.volume": "볼륨: %s%%",
+  "gui.cinemamod.settings.mute_alt_tab": "창 비활성화(Alt-Tab) 시 음소거",
+  "gui.cinemamod.settings.hide_crosshair": "재생 중 조준선 숨기기",
+  "gui.cinemamod.settings.resolution": "화면 해상도: %sp",
+  "gui.cinemamod.settings.refresh_rate": "화면 주사율: %s fps",
+  "gui.cinemamod.history.title": "시청 기록",
+  "gui.cinemamod.browser.title": "영상 요청 브라우저",
+  "gui.cinemamod.browser.request": "영상 요청",
+  "gui.cinemamod.browser.unavailable": "브라우저 엔진(JCEF)이 초기화되지 않았습니다."
+}

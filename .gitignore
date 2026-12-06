@@ -1,0 +1,16 @@
+.gradle/
+build/
+out/
+dist/
+run/
+*.jar
+*.class
+*.dll
+*.pak
+*.bin
+*.dat
+*.exe
+**/instance-*/
+.idea/
+*.iml
+.vscode/
