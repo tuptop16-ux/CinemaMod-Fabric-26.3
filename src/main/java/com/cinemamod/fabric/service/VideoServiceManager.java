@@ -38,7 +38,7 @@ public class VideoServiceManager {
             return null;
         }
         String host = resolveServerHost();
-        String base = "http://" + host + ":8080/web/service/v1/";
+        String base = "http://" + host + ":57987/web/service/v1/";
         VideoService fallback = switch (name.toUpperCase()) {
             case "YOUTUBE" -> new VideoService("YOUTUBE", base + "youtube.html", "th_volume(%d);", "th_video('%s', %b);", "th_seek(%d);");
             case "TWITCH" -> new VideoService("TWITCH", base + "twitch.html", "th_volume(%d);", "th_video('%s');", "");

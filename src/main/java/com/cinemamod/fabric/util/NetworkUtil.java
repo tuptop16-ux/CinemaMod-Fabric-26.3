@@ -86,6 +86,7 @@ public final class NetworkUtil {
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_LIST_HISTORY_SPLIT;
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_LIST_PLAYLIST_SPLIT;
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_QUEUE_STATE;
+    private static CustomPacketPayload.Type<RawPayload> CHANNEL_SET_VOLUME;
 
     /* OUTGOING (C2S) */
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_REQUEST;
@@ -107,6 +108,7 @@ public final class NetworkUtil {
         CHANNEL_VIDEO_LIST_HISTORY_SPLIT = registerS2C("video_list_history_split");
         CHANNEL_VIDEO_LIST_PLAYLIST_SPLIT = registerS2C("video_list_playlist_split");
         CHANNEL_VIDEO_QUEUE_STATE = registerS2C("video_queue_state");
+        CHANNEL_SET_VOLUME = registerS2C("set_volume");
 
         CHANNEL_VIDEO_REQUEST = registerC2S("video_request");
         CHANNEL_VIDEO_HISTORY_REMOVE = registerC2S("video_history_remove");
@@ -247,6 +249,24 @@ public final class NetworkUtil {
                         cd.getVideoQueue().fromBytes(buf);
                         if (context.client().gui.screen() instanceof VideoQueueScreen videoQueueScreen && videoQueueScreen.videoQueueWidget != null) {
                             videoQueueScreen.videoQueueWidget.update();
+                        }
+                    } finally {
+                        buf.release();
+                    }
+                }));
+
+        ClientPlayNetworking.registerGlobalReceiver(CHANNEL_SET_VOLUME, (payload, context) ->
+                context.client().execute(() -> {
+                    CinemaModClient cd = CinemaModClient.getInstance();
+                    FriendlyByteBuf buf = payload.toFriendlyBuf();
+                    try {
+                        float vol = Math.max(0.0f, Math.min(1.0f, buf.readFloat()));
+                        cd.getVideoSettings().setVolume(vol);
+                        cd.getVideoSettings().saveAsync();
+                        for (Screen screen : cd.getScreenManager().getScreens()) {
+                            if (screen.hasBrowser() && !screen.isMuted()) {
+                                screen.setVideoVolume(vol);
+                            }
                         }
                     } finally {
                         buf.release();

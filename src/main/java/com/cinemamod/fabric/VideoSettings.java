@@ -33,7 +33,7 @@ public class VideoSettings {
     }
 
     public VideoSettings() {
-        volume = 1.0f;
+        volume = 0.5f;
         muteWhenAltTabbed = true;
         hideCrosshair = true;
         browserResolution = 720;
