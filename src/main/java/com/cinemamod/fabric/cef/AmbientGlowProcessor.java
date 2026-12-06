@@ -18,6 +18,20 @@ public final class AmbientGlowProcessor {
     private static final float BOUNDS_EMA_ALPHA = 0.25f;
     private static final float EDGE_BAND = 0.14f;
     private static final float FEATHER_PX = 12.0f;
+    private static final float[] FEATHER_LUT = new float[13];
+
+    static {
+        for (int dist = 0; dist < FEATHER_LUT.length; dist++) {
+            float t = dist / FEATHER_PX;
+            FEATHER_LUT[dist] = 0.35f + 0.65f * t * t * (3.0f - 2.0f * t);
+        }
+    }
+
+    // Pre-allocated 1D horizontal lookup arrays for sidebar bilinear upsampling
+    private int[] xGrid0 = new int[0];
+    private int[] xGrid1 = new int[0];
+    private float[] xFrac = new float[0];
+    private int xGridW = -1;
 
     // Pre-allocated sidebar 48x27 buffers (zero allocation per frame)
     private final float[] sideR = new float[SIDEBAR_W * SIDEBAR_H];
@@ -55,6 +69,8 @@ public final class AmbientGlowProcessor {
     private int lastContentTop;
     private int lastContentRight;
     private int lastContentBottom;
+    private int lastFrameW;
+    private int lastFrameH;
 
     public void reset() {
         sideEmaInit = false;
@@ -65,6 +81,9 @@ public final class AmbientGlowProcessor {
         lastContentTop = 0;
         lastContentRight = 0;
         lastContentBottom = 0;
+        lastFrameW = 0;
+        lastFrameH = 0;
+        xGridW = -1;
     }
 
     /**
@@ -126,11 +145,7 @@ public final class AmbientGlowProcessor {
 
         // 2. 9:16 / 4:3 pillarbox / letterbox ambient blur
         if (fillSidebars && modifyBgraForSidebars) {
-            boolean hasBars = contentLeft > w * 0.04f
-                    || (w - 1 - contentRight) > w * 0.04f
-                    || contentTop > h * 0.04f
-                    || (h - 1 - contentBottom) > h * 0.04f;
-            if (hasBars) {
+            if (hasSignificantBars(w, h, contentLeft, contentTop, contentRight, contentBottom)) {
                 applySidebarBlur(bgra, w, h, contentLeft, contentTop, contentRight, contentBottom, clampedIntensity);
             }
         }
@@ -144,6 +159,47 @@ public final class AmbientGlowProcessor {
                     outAmbientAbgr
             );
         }
+    }
+
+    /**
+     * Returns true when cached sidebar colors exist for this frame dimension and active bars were detected.
+     */
+    public boolean hasSidebarsToFill(int w, int h) {
+        if (!sideEmaInit || w <= 0 || h <= 0 || w != lastFrameW || h != lastFrameH) {
+            return false;
+        }
+        return hasSignificantBars(w, h, lastContentLeft, lastContentTop, lastContentRight, lastContentBottom);
+    }
+
+    /**
+     * Quickly fills sidebar bars on intermediate frames using the cached smoothed sidebar grid
+     * without re-scanning bounds, re-sampling, or running blur.
+     */
+    public boolean applyCachedSidebarFill(byte[] bgra, int w, int h, float intensity) {
+        if (bgra == null || w <= 0 || h <= 0 || bgra.length < w * h * 4) {
+            return false;
+        }
+        if (!hasSidebarsToFill(w, h)) {
+            return false;
+        }
+        ensureXGrid(w);
+        float brightness = 0.55f * (0.4f + 0.6f * clamp01(intensity));
+        fillSidebarRectangles(bgra, w, h, lastContentLeft, lastContentTop, lastContentRight, lastContentBottom, brightness);
+        return true;
+    }
+
+    private static boolean hasSignificantBars(
+            int w,
+            int h,
+            int contentLeft,
+            int contentTop,
+            int contentRight,
+            int contentBottom
+    ) {
+        return contentLeft > w * 0.04f
+                || (w - 1 - contentRight) > w * 0.04f
+                || contentTop > h * 0.04f
+                || (h - 1 - contentBottom) > h * 0.04f;
     }
 
     private void detectContentBounds(byte[] bgra, int w, int h) {
@@ -278,6 +334,8 @@ public final class AmbientGlowProcessor {
         lastContentTop = outT;
         lastContentRight = outR;
         lastContentBottom = outB;
+        lastFrameW = w;
+        lastFrameH = h;
     }
 
     private static boolean columnHasContent(byte[] bgra, int w, int h, int x, int scanCount) {
@@ -355,8 +413,53 @@ public final class AmbientGlowProcessor {
             }
         }
 
-        float brightness = 0.55f * (0.4f + 0.6f * intensity);
+        ensureXGrid(w);
 
+        float brightness = 0.55f * (0.4f + 0.6f * intensity);
+        fillSidebarRectangles(bgra, w, h, contentLeft, contentTop, contentRight, contentBottom, brightness);
+    }
+
+    private void ensureXGrid(int w) {
+        if (xGrid0.length < w) {
+            xGrid0 = new int[w];
+            xGrid1 = new int[w];
+            xFrac = new float[w];
+            xGridW = -1;
+        }
+        if (xGridW != w) {
+            float scaleX = (float) SIDEBAR_W / w;
+            for (int x = 0; x < w; x++) {
+                float fx = (x + 0.5f) * scaleX - 0.5f;
+                int gx0;
+                float tx;
+                if (fx <= 0.0f) {
+                    gx0 = 0;
+                    tx = 0.0f;
+                } else if (fx >= SIDEBAR_W - 1) {
+                    gx0 = SIDEBAR_W - 1;
+                    tx = 0.0f;
+                } else {
+                    gx0 = (int) fx;
+                    tx = fx - gx0;
+                }
+                xGrid0[x] = gx0;
+                xGrid1[x] = Math.min(SIDEBAR_W - 1, gx0 + 1);
+                xFrac[x] = tx;
+            }
+            xGridW = w;
+        }
+    }
+
+    private void fillSidebarRectangles(
+            byte[] bgra,
+            int w,
+            int h,
+            int contentLeft,
+            int contentTop,
+            int contentRight,
+            int contentBottom,
+            float brightness
+    ) {
         // Top bar
         if (contentTop > 0) {
             fillSidebarRect(bgra, w, h, 0, 0, w, contentTop, contentLeft, contentTop, contentRight, contentBottom, brightness);
@@ -389,14 +492,23 @@ public final class AmbientGlowProcessor {
             int contentBottom,
             float brightness
     ) {
-        float invW = 1.0f / w;
-        float invH = 1.0f / h;
+        float scaleY = (float) SIDEBAR_H / h;
 
         for (int y = y0; y < y1; y++) {
-            float fy = ((y + 0.5f) * invH) * SIDEBAR_H - 0.5f;
-            int gy0 = clampInt((int) Math.floor(fy), 0, SIDEBAR_H - 1);
+            float fy = (y + 0.5f) * scaleY - 0.5f;
+            int gy0;
+            float ty;
+            if (fy <= 0.0f) {
+                gy0 = 0;
+                ty = 0.0f;
+            } else if (fy >= SIDEBAR_H - 1) {
+                gy0 = SIDEBAR_H - 1;
+                ty = 0.0f;
+            } else {
+                gy0 = (int) fy;
+                ty = fy - gy0;
+            }
             int gy1 = Math.min(SIDEBAR_H - 1, gy0 + 1);
-            float ty = clamp01(fy - gy0);
             float ity = 1.0f - ty;
 
             int dy = (y < contentTop) ? (contentTop - y) : (y > contentBottom ? (y - contentBottom) : 0);
@@ -405,10 +517,9 @@ public final class AmbientGlowProcessor {
             int gRow1 = gy1 * SIDEBAR_W;
 
             for (int x = x0; x < x1; x++) {
-                float fx = ((x + 0.5f) * invW) * SIDEBAR_W - 0.5f;
-                int gx0 = clampInt((int) Math.floor(fx), 0, SIDEBAR_W - 1);
-                int gx1 = Math.min(SIDEBAR_W - 1, gx0 + 1);
-                float tx = clamp01(fx - gx0);
+                int gx0 = xGrid0[x];
+                int gx1 = xGrid1[x];
+                float tx = xFrac[x];
                 float itx = 1.0f - tx;
 
                 float w00 = itx * ity;
@@ -426,18 +537,17 @@ public final class AmbientGlowProcessor {
                 float b = sideSmoothB[i00] * w00 + sideSmoothB[i10] * w10 + sideSmoothB[i01] * w01 + sideSmoothB[i11] * w11;
 
                 int dx = (x < contentLeft) ? (contentLeft - x) : (x > contentRight ? (x - contentRight) : 0);
-                float dist = (dx == 0) ? dy : (dy == 0 ? dx : (float) Math.hypot(dx, dy));
-                float feather = 1.0f;
-                if (dist < FEATHER_PX) {
-                    float t = dist / FEATHER_PX;
-                    feather = 0.35f + 0.65f * (t * t * (3.0f - 2.0f * t));
-                }
+                int dist = (dx == 0) ? dy : (dy == 0 ? dx : (dx > dy ? dx : dy));
+                float feather = (dist < 13) ? FEATHER_LUT[dist] : 1.0f;
 
                 float scale = brightness * feather;
                 int idx = (rowBase + x) * 4;
-                bgra[idx] = (byte) clamp255(Math.round(b * scale));
-                bgra[idx + 1] = (byte) clamp255(Math.round(g * scale));
-                bgra[idx + 2] = (byte) clamp255(Math.round(r * scale));
+                int bOut = (int) (b * scale + 0.5f);
+                int gOut = (int) (g * scale + 0.5f);
+                int rOut = (int) (r * scale + 0.5f);
+                bgra[idx] = (byte) (bOut > 255 ? 255 : (bOut < 0 ? 0 : bOut));
+                bgra[idx + 1] = (byte) (gOut > 255 ? 255 : (gOut < 0 ? 0 : gOut));
+                bgra[idx + 2] = (byte) (rOut > 255 ? 255 : (rOut < 0 ? 0 : rOut));
             }
         }
     }
@@ -572,12 +682,13 @@ public final class AmbientGlowProcessor {
         for (int gy = 0; gy < AMBIENT_H; gy++) {
             float sy = -spreadY + ((gy + 0.5f) / AMBIENT_H) * spanY;
             float dy = Math.max(0.0f, Math.max(-sy, sy - 1.0f)) / spreadY;
+            float dySq = dy * dy;
             int gRow = gy * AMBIENT_W;
 
             for (int gx = 0; gx < AMBIENT_W; gx++) {
                 float sx = -spreadX + ((gx + 0.5f) / AMBIENT_W) * spanX;
                 float dx = Math.max(0.0f, Math.max(-sx, sx - 1.0f)) / spreadX;
-                float d = (float) Math.hypot(dx, dy);
+                float dSq = dx * dx + dySq;
 
                 int gi = gRow + gx;
                 float sr = glowSmoothR[gi];
@@ -585,8 +696,10 @@ public final class AmbientGlowProcessor {
                 float sb = glowSmoothB[gi];
 
                 float alpha01 = 0.0f;
-                if (d < 1.0f) {
-                    float falloff = (float) Math.pow(1.0f - d, 2.15f);
+                if (dSq < 1.0f) {
+                    float d = (float) Math.sqrt(dSq);
+                    float inv = 1.0f - d;
+                    float falloff = inv * inv * (1.0f - 0.15f * d);
                     float maxChan = Math.max(sr, Math.max(sg, sb));
                     float lumFactor = Math.min(1.0f, maxChan / 28.0f);
                     alpha01 = falloff * intensity * 0.88f * lumFactor;
@@ -594,9 +707,9 @@ public final class AmbientGlowProcessor {
 
                 // Deterministic Interleaved Gradient Noise (±1.5f / 255f)
                 float dot = 0.06711056f * gx + 0.00583715f * gy;
-                float frac = dot - (float) Math.floor(dot);
+                float frac = dot - (int) dot;
                 float p = 52.9829189f * frac;
-                float ign = p - (float) Math.floor(p);
+                float ign = p - (int) p;
                 float dither = (ign - 0.5f) * 3.0f; // [-1.5, +1.5] in 0..255 units
 
                 int rOut = clamp255(Math.round(sr + dither));
