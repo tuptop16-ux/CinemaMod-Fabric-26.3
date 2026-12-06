@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -49,7 +50,16 @@ public class ScreenManager {
     public void registerScreen(Screen screen) {
         Screen old = screens.get(screen.getPos());
         if (old != null) {
-            // Preserve active browser ONLY if dimensions/facing match and just refreshed, otherwise clean reset
+            // Preserve active browser ONLY if dimensions/facing/visibility match and just refreshed, otherwise clean reset
+            if (old.hasBrowser()
+                    && Float.compare(old.getWidth(), screen.getWidth()) == 0
+                    && Float.compare(old.getHeight(), screen.getHeight()) == 0
+                    && Objects.equals(old.getFacing(), screen.getFacing())
+                    && old.isVisible() == screen.isVisible()) {
+                old.setMuted(screen.isMuted());
+                old.applySavedVolume();
+                return;
+            }
             old.closeBrowser();
             old.unregister();
         }

@@ -30,13 +30,10 @@ public class CefBrowserCinemaLoadHandler implements CefLoadHandler {
         }
 
         CinemaMod.LOGGER.info("[CinemaMod] Main frame loaded (" + httpStatusCode + "): " + browser.getURL());
+        screen.markBrowserLoaded(true);
+        screen.applySavedVolume();
         screen.startVideo();
-
-        if (screen.isMuted()) {
-            screen.setVideoVolume(0);
-        } else {
-            screen.setVideoVolume(CinemaModClient.getInstance().getVideoSettings().getVolume());
-        }
+        screen.applySavedVolume();
     }
 
     @Override

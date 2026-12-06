@@ -264,8 +264,8 @@ public final class NetworkUtil {
                         cd.getVideoSettings().setVolume(vol);
                         cd.getVideoSettings().saveAsync();
                         for (Screen screen : cd.getScreenManager().getScreens()) {
-                            if (screen.hasBrowser() && !screen.isMuted()) {
-                                screen.setVideoVolume(vol);
+                            if (screen.hasBrowser()) {
+                                screen.applySavedVolume();
                             }
                         }
                     } finally {

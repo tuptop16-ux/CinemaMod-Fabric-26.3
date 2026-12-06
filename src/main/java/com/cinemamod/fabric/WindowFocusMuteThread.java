@@ -21,19 +21,18 @@ public class WindowFocusMuteThread extends Thread {
                 if (client != null && modClient != null && modClient.getVideoSettings() != null) {
                     if (modClient.getVideoSettings().isMuteWhenAltTabbed()) {
                         boolean active = client.isWindowActive();
-                        if (active && !previousState) {
-                            float vol = modClient.getVideoSettings().getVolume();
-                            for (Screen screen : modClient.getScreenManager().getScreens()) {
-                                if (!screen.isMuted()) {
-                                    screen.setVideoVolume(vol);
-                                }
-                            }
-                        } else if (!active && previousState) {
-                            for (Screen screen : modClient.getScreenManager().getScreens()) {
-                                screen.setVideoVolume(0f);
+                        if (active != previousState) {
+                            previousState = active;
+                            if (modClient.getScreenManager() != null) {
+                                client.execute(() -> {
+                                    for (Screen screen : modClient.getScreenManager().getScreens()) {
+                                        if (screen.hasBrowser()) {
+                                            screen.applySavedVolume();
+                                        }
+                                    }
+                                });
                             }
                         }
-                        previousState = active;
                     }
                 }
                 Thread.sleep(250);

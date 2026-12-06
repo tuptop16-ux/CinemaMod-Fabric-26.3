@@ -21,6 +21,7 @@ public class CefBrowserCinemaRenderer {
     private final Object lock = new Object();
 
     private byte[] stagingBytes;
+    private byte[] uploadBuffer;
     private int frameWidth;
     private int frameHeight;
     private boolean dirty;
@@ -73,7 +74,7 @@ public class CefBrowserCinemaRenderer {
         if (RenderSystem.tryGetDevice() == null) {
             return null;
         }
-        byte[] copy = null;
+        boolean hasFrame = false;
         int w = 0;
         int h = 0;
 
@@ -84,14 +85,20 @@ public class CefBrowserCinemaRenderer {
             if (dirty && stagingBytes != null && frameWidth > 0 && frameHeight > 0) {
                 w = frameWidth;
                 h = frameHeight;
-                copy = new byte[w * h * 4];
-                System.arraycopy(stagingBytes, 0, copy, 0, copy.length);
-                dirty = false;
+                int required = w * h * 4;
+                if (stagingBytes.length >= required) {
+                    if (uploadBuffer == null || uploadBuffer.length != required) {
+                        uploadBuffer = new byte[required];
+                    }
+                    System.arraycopy(stagingBytes, 0, uploadBuffer, 0, required);
+                    dirty = false;
+                    hasFrame = true;
+                }
             }
         }
 
-        if (copy != null) {
-            uploadFrame(copy, w, h);
+        if (hasFrame) {
+            uploadFrame(uploadBuffer, w, h);
         }
 
         return textureRegistered ? textureId : null;
@@ -166,7 +173,10 @@ public class CefBrowserCinemaRenderer {
         }
         Minecraft client = Minecraft.getInstance();
         if (client != null) {
-            client.execute(() -> releaseTextureOnClientThread(client));
+            client.execute(() -> {
+                releaseTextureOnClientThread(client);
+                uploadBuffer = null;
+            });
         }
     }
 

@@ -1,5 +1,6 @@
 package com.cinemamod.fabric.screen;
 
+import com.cinemamod.fabric.CinemaModClient;
 import com.cinemamod.fabric.block.ScreenBlock;
 import com.cinemamod.fabric.buffer.FriendlyByteBufSerializable;
 import com.cinemamod.fabric.cef.CefBrowserCinema;
@@ -9,10 +10,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.level.block.Blocks;
+import org.cef.browser.CefFrame;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 public class Screen implements FriendlyByteBufSerializable<Screen> {
 
@@ -29,6 +32,8 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
     private transient CefBrowserCinema browser;
     private transient Video video;
     private transient BlockPos blockPos;
+    private transient String loadedServiceName;
+    private transient boolean browserLoaded;
 
     public Screen(int x, int y, int z, String facing, int width, int height, boolean visible, boolean muted) {
         this();
@@ -89,6 +94,40 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
         return muted;
     }
 
+    public void setMuted(boolean muted) {
+        this.muted = muted;
+    }
+
+    public void markBrowserLoaded(boolean loaded) {
+        this.browserLoaded = loaded;
+    }
+
+    private float computeTargetVolume() {
+        CinemaModClient modClient = CinemaModClient.getInstance();
+        if (modClient == null || modClient.getVideoSettings() == null) {
+            return muted ? 0f : 0.5f;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        boolean unfocusedMuted = modClient.getVideoSettings().isMuteWhenAltTabbed()
+                && mc != null && !mc.isWindowActive();
+        return (muted || unfocusedMuted) ? 0f : modClient.getVideoSettings().getVolume();
+    }
+
+    public void applySavedVolume() {
+        setVideoVolume(computeTargetVolume());
+    }
+
+    public void updateFrom(Screen incoming) {
+        if (incoming == null) {
+            return;
+        }
+        boolean muteChanged = this.muted != incoming.muted;
+        this.muted = incoming.muted;
+        if (muteChanged && hasBrowser()) {
+            applySavedVolume();
+        }
+    }
+
     public List<PreviewScreen> getPreviewScreens() {
         return previewScreens;
     }
@@ -115,9 +154,34 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
         if (video == null || video.getVideoInfo() == null || video.getVideoInfo().getVideoService() == null) {
             return;
         }
-        this.video = video;
+        String serviceName = video.getVideoInfo().getVideoService().getName();
+        if (this.video != null && browser != null
+                && Objects.equals(this.video.getVideoInfo().getId(), video.getVideoInfo().getId())
+                && Math.abs(this.video.getStartedAt() - video.getStartedAt()) <= 2000L) {
+            this.video = video;
+            if (browserLoaded) {
+                applySavedVolume();
+            }
+            return;
+        }
+        if (browser != null && browserLoaded && Objects.equals(serviceName, loadedServiceName)) {
+            this.video = video;
+            applySavedVolume();
+            startVideo();
+            applySavedVolume();
+            return;
+        }
+
         closeBrowser();
-        browser = CefUtil.createBrowser(video.getVideoInfo().getVideoService().getUrl(), this);
+        this.video = video;
+        this.browserLoaded = false;
+        this.loadedServiceName = serviceName;
+
+        String baseUrl = video.getVideoInfo().getVideoService().getUrl();
+        int volPercent = Math.round(computeTargetVolume() * 100f);
+        String separator = baseUrl.contains("?") ? "&" : "?";
+        String urlWithVol = baseUrl + separator + "vol=" + volPercent;
+        browser = CefUtil.createBrowser(urlWithVol, this);
     }
 
     public void closeBrowser() {
@@ -125,6 +189,8 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
             browser.close();
             browser = null;
         }
+        browserLoaded = false;
+        loadedServiceName = null;
     }
 
     public Video getVideo() {
@@ -133,25 +199,33 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
 
     public void setVideoVolume(float volume) {
         if (browser != null && video != null) {
+            CefFrame mainFrame = browser.getMainFrame();
+            if (mainFrame == null) {
+                return;
+            }
             String js = video.getVideoInfo().getVideoService().getSetVolumeJs();
             if (js.contains("%d")) {
                 js = String.format(Locale.US, js, Math.round(volume * 100f));
             } else if (js.contains("%f")) {
                 js = String.format(Locale.US, js, volume);
             }
-            browser.getMainFrame().executeJavaScript(js, browser.getURL(), 0);
+            mainFrame.executeJavaScript(js, browser.getURL(), 0);
         }
     }
 
     public void startVideo() {
         if (browser != null && video != null) {
+            CefFrame mainFrame = browser.getMainFrame();
+            if (mainFrame == null) {
+                return;
+            }
             String startJs = video.getVideoInfo().getVideoService().getStartJs();
             if (startJs.contains("%s") && startJs.contains("%b")) {
                 startJs = String.format(Locale.US, startJs, video.getVideoInfo().getId(), video.getVideoInfo().isLivestream());
             } else if (startJs.contains("%s")) {
                 startJs = String.format(Locale.US, startJs, video.getVideoInfo().getId());
             }
-            browser.getMainFrame().executeJavaScript(startJs, browser.getURL(), 0);
+            mainFrame.executeJavaScript(startJs, browser.getURL(), 0);
 
             if (!video.getVideoInfo().isLivestream()) {
                 long millisSinceStart = System.currentTimeMillis() - video.getStartedAt();
@@ -161,7 +235,7 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
                     if (seekJs.contains("%d")) {
                         seekJs = String.format(Locale.US, seekJs, secondsSinceStart);
                     }
-                    browser.getMainFrame().executeJavaScript(seekJs, browser.getURL(), 0);
+                    mainFrame.executeJavaScript(seekJs, browser.getURL(), 0);
                 }
             }
         }

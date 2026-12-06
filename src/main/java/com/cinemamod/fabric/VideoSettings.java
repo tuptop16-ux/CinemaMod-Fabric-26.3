@@ -139,7 +139,7 @@ public class VideoSettings {
         }
 
         try {
-            volume = Float.parseFloat(properties.getProperty("volume", "1.0"));
+            volume = Float.parseFloat(properties.getProperty("volume", "0.5"));
             muteWhenAltTabbed = Boolean.parseBoolean(properties.getProperty("mute-while-alt-tabbed", "true"));
             hideCrosshair = Boolean.parseBoolean(properties.getProperty("hide-crosshair-while-screen-loaded", "true"));
             browserResolution = Integer.parseInt(properties.getProperty("browser-resolution", "720"));
