@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "cinemamod",
+  "version": "${version}",
+  "name": "CinemaMod",
+  "description": "Watch YouTube, Twitch, HLS, and direct media together in Minecraft 26.3!",
+  "authors": [
+    "ds58",
+    "tuptop16-ux"
+  ],
+  "contact": {},
+  "license": "MIT",
+  "icon": "assets/cinemamod/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.cinemamod.fabric.CinemaModClient"
+    ]
+  },
+  "mixins": [
+    "cinemamod.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "fabric-api": "*",
+    "minecraft": ">=26.3 <26.4",
+    "java": ">=25"
+  }
+}
