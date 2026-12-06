@@ -1,6 +1,7 @@
 package com.cinemamod.fabric.block.render;
 
 import com.cinemamod.fabric.CinemaModClient;
+import com.cinemamod.fabric.VideoSettings;
 import com.cinemamod.fabric.block.ScreenBlockEntity;
 import com.cinemamod.fabric.screen.Screen;
 import com.cinemamod.fabric.screen.ScreenManager;
@@ -39,6 +40,7 @@ public class ScreenBlockEntityRenderer implements BlockEntityRenderer<ScreenBloc
         if (screen == null || !screen.isVisible()) {
             state.visible = false;
             state.browserTexture = null;
+            state.ambientTexture = null;
             return;
         }
         state.visible = true;
@@ -48,6 +50,21 @@ public class ScreenBlockEntityRenderer implements BlockEntityRenderer<ScreenBloc
         state.browserTexture = screen.hasBrowser()
                 ? screen.getBrowser().renderer.getTextureIdentifier()
                 : null;
+        VideoSettings settings = CinemaModClient.getInstance().getVideoSettings();
+        boolean showAmbient = state.browserTexture != null
+                && screen.hasBrowser()
+                && settings != null
+                && settings.isAmbientEnabled()
+                && settings.getAmbientIntensity() > 0.01f;
+        state.ambientTexture = showAmbient ? screen.getBrowser().renderer.getAmbientTextureIdentifier() : null;
+        if (state.ambientTexture != null) {
+            float spreadY = settings.getAmbientSpread();
+            state.ambientSpreadY = spreadY;
+            state.ambientSpreadX = spreadY * (state.height / Math.max(1.0f, state.width));
+        } else {
+            state.ambientSpreadX = 0.0f;
+            state.ambientSpreadY = 0.0f;
+        }
     }
 
     @Override
@@ -59,6 +76,23 @@ public class ScreenBlockEntityRenderer implements BlockEntityRenderer<ScreenBloc
     ) {
         if (!state.visible) {
             return;
+        }
+        if (state.browserTexture != null && state.ambientTexture != null) {
+            poseStack.pushPose();
+            poseStack.translate(1.0f, 1.0f, 0.0f);
+            RenderUtil.moveForward(poseStack, state.facing, 0.003f);
+            RenderUtil.fixRotation(poseStack, state.facing);
+            poseStack.scale(state.width, state.height, 1.0f);
+            RenderUtil.submitAmbientGlowQuad(
+                    poseStack,
+                    collector,
+                    state.ambientTexture,
+                    -state.ambientSpreadX,
+                    1.0f + state.ambientSpreadX,
+                    -(1.0f + state.ambientSpreadY),
+                    state.ambientSpreadY
+            );
+            poseStack.popPose();
         }
         poseStack.pushPose();
         poseStack.translate(1.0f, 1.0f, 0.0f);

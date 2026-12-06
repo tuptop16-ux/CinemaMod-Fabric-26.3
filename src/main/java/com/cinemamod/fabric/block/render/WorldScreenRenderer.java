@@ -1,6 +1,7 @@
 package com.cinemamod.fabric.block.render;
 
 import com.cinemamod.fabric.CinemaModClient;
+import com.cinemamod.fabric.VideoSettings;
 import com.cinemamod.fabric.screen.PreviewScreen;
 import com.cinemamod.fabric.screen.PreviewScreenManager;
 import com.cinemamod.fabric.screen.Screen;
@@ -74,6 +75,38 @@ public final class WorldScreenRenderer {
         Identifier browserTex = screen.hasBrowser()
                 ? screen.getBrowser().renderer.getTextureIdentifier()
                 : null;
+        Identifier ambientTex = (browserTex != null && screen.hasBrowser())
+                ? screen.getBrowser().renderer.getAmbientTextureIdentifier()
+                : null;
+
+        CinemaModClient modClient = CinemaModClient.getInstance();
+        VideoSettings settings = modClient != null ? modClient.getVideoSettings() : null;
+        if (browserTex != null && ambientTex != null && settings != null
+                && settings.isAmbientEnabled() && settings.getAmbientIntensity() > 0.01f) {
+            float spreadY = settings.getAmbientSpread();
+            float spreadX = spreadY * (screen.getHeight() / Math.max(1.0f, screen.getWidth()));
+
+            poseStack.pushPose();
+            poseStack.translate(
+                    (float) (screen.getX() - camPos.x()),
+                    (float) (screen.getY() - camPos.y()),
+                    (float) (screen.getZ() - camPos.z())
+            );
+            poseStack.translate(1.0f, 1.0f, 0.0f);
+            RenderUtil.moveForward(poseStack, screen.getFacing(), 0.003f);
+            RenderUtil.fixRotation(poseStack, screen.getFacing());
+            poseStack.scale(screen.getWidth(), screen.getHeight(), 1.0f);
+            RenderUtil.submitAmbientGlowQuad(
+                    poseStack,
+                    collector,
+                    ambientTex,
+                    -spreadX,
+                    1.0f + spreadX,
+                    -(1.0f + spreadY),
+                    spreadY
+            );
+            poseStack.popPose();
+        }
 
         poseStack.pushPose();
         poseStack.translate(

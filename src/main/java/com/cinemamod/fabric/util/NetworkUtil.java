@@ -2,6 +2,7 @@ package com.cinemamod.fabric.util;
 
 import com.cinemamod.fabric.CinemaMod;
 import com.cinemamod.fabric.CinemaModClient;
+import com.cinemamod.fabric.VideoSettings;
 import com.cinemamod.fabric.gui.VideoHistoryScreen;
 import com.cinemamod.fabric.gui.VideoQueueScreen;
 import com.cinemamod.fabric.gui.VideoSettingsScreen;
@@ -17,9 +18,11 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
@@ -87,6 +90,7 @@ public final class NetworkUtil {
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_LIST_PLAYLIST_SPLIT;
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_QUEUE_STATE;
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_SET_VOLUME;
+    private static CustomPacketPayload.Type<RawPayload> CHANNEL_SET_AMBIENT;
 
     /* OUTGOING (C2S) */
     private static CustomPacketPayload.Type<RawPayload> CHANNEL_VIDEO_REQUEST;
@@ -109,6 +113,7 @@ public final class NetworkUtil {
         CHANNEL_VIDEO_LIST_PLAYLIST_SPLIT = registerS2C("video_list_playlist_split");
         CHANNEL_VIDEO_QUEUE_STATE = registerS2C("video_queue_state");
         CHANNEL_SET_VOLUME = registerS2C("set_volume");
+        CHANNEL_SET_AMBIENT = registerS2C("set_ambient");
 
         CHANNEL_VIDEO_REQUEST = registerC2S("video_request");
         CHANNEL_VIDEO_HISTORY_REMOVE = registerC2S("video_history_remove");
@@ -267,6 +272,55 @@ public final class NetworkUtil {
                             if (screen.hasBrowser()) {
                                 screen.applySavedVolume();
                             }
+                        }
+                    } finally {
+                        buf.release();
+                    }
+                }));
+
+        ClientPlayNetworking.registerGlobalReceiver(CHANNEL_SET_AMBIENT, (payload, context) ->
+                context.client().execute(() -> {
+                    CinemaModClient cd = CinemaModClient.getInstance();
+                    FriendlyByteBuf buf = payload.toFriendlyBuf();
+                    try {
+                        if (cd == null || cd.getVideoSettings() == null || !buf.isReadable()) {
+                            return;
+                        }
+                        VideoSettings settings = cd.getVideoSettings();
+                        byte action = buf.readByte();
+                        Component feedback = null;
+                        switch (action) {
+                            case 0 -> {
+                                boolean enabled = buf.readBoolean();
+                                settings.setAmbientEnabled(enabled);
+                                feedback = Component.literal("§b[CinemaMod]§r 앰비언트 라이트: " + (enabled ? "§a켜짐" : "§c꺼짐"));
+                            }
+                            case 1 -> {
+                                float intensity = buf.readFloat();
+                                settings.setAmbientIntensity(intensity);
+                                settings.setAmbientEnabled(settings.getAmbientIntensity() > 0.001f);
+                                int pct = Math.round(settings.getAmbientIntensity() * 100f);
+                                feedback = Component.literal("§b[CinemaMod]§r 앰비언트 강도: §f" + pct + "%");
+                            }
+                            case 2 -> {
+                                float spread = buf.readFloat();
+                                settings.setAmbientSpread(spread);
+                                int pct = Math.round(settings.getAmbientSpread() * 100f);
+                                feedback = Component.literal("§b[CinemaMod]§r 앰비언트 확산 범위: §f" + pct + "%");
+                            }
+                            case 3 -> {
+                                boolean sidebars = buf.readBoolean();
+                                settings.setAmbientSidebars(sidebars);
+                                feedback = Component.literal("§b[CinemaMod]§r 세로 영상 여백 블러: " + (sidebars ? "§a켜짐" : "§c꺼짐"));
+                            }
+                            default -> {
+                                return;
+                            }
+                        }
+                        settings.saveAsync();
+                        Minecraft mc = Minecraft.getInstance();
+                        if (mc != null && mc.player != null) {
+                            mc.player.sendSystemMessage(feedback);
                         }
                     } finally {
                         buf.release();

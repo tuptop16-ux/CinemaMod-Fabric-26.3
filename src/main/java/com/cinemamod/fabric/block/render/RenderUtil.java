@@ -130,6 +130,24 @@ public final class RenderUtil {
         });
     }
 
+    public static void submitAmbientGlowQuad(
+            PoseStack poseStack,
+            SubmitNodeCollector collector,
+            Identifier textureId,
+            float minX,
+            float maxX,
+            float minY,
+            float maxY
+    ) {
+        RenderType renderType = RenderTypes.entityTranslucent(textureId);
+        collector.submitCustomGeometry(poseStack, renderType, (pose, vc) -> {
+            emitVertex(vc, pose, minX, minY, 0.0f, 255, 255, 255, 255, 0.0f, 1.0f);
+            emitVertex(vc, pose, maxX, minY, 0.0f, 255, 255, 255, 255, 1.0f, 1.0f);
+            emitVertex(vc, pose, maxX, maxY, 0.0f, 255, 255, 255, 255, 1.0f, 0.0f);
+            emitVertex(vc, pose, minX, maxY, 0.0f, 255, 255, 255, 255, 0.0f, 0.0f);
+        });
+    }
+
     private static void emitVertex(
             VertexConsumer vc,
             PoseStack.Pose pose,

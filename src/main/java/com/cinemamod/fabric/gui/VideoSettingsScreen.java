@@ -16,6 +16,11 @@ import net.minecraft.resources.Identifier;
 public class VideoSettingsScreen extends Screen {
 
     private static final Identifier PANEL_BACKGROUND = Identifier.withDefaultNamespace("social_interactions/background");
+    private static final int PANEL_WIDTH = 260;
+    private static final int INNER_WIDTH = 228;
+    private static final int ROW_STEP = 24;
+    private static final int PANEL_HEIGHT = 212;
+
     private boolean shouldReloadScreen;
 
     public VideoSettingsScreen() {
@@ -26,10 +31,11 @@ public class VideoSettingsScreen extends Screen {
     protected void init() {
         Minecraft mc = Minecraft.getInstance();
         VideoSettings settings = CinemaModClient.getInstance().getVideoSettings();
-        int x = panelLeft() + 23;
+        int x = panelLeft() + (PANEL_WIDTH - INNER_WIDTH) / 2;
+        int y = topY();
 
         addRenderableWidget(new AbstractSliderButton(
-                x, 78, 196, 20,
+                x, y, INNER_WIDTH, 20,
                 volumeLabel(settings.getVolume()),
                 settings.getVolume()
         ) {
@@ -49,23 +55,81 @@ public class VideoSettingsScreen extends Screen {
                 settings.setVolume(vol);
             }
         });
+        y += ROW_STEP;
+
+        addRenderableWidget(
+                Checkbox.builder(Component.translatable("gui.cinemamod.settings.ambient_enabled"), mc.font)
+                        .pos(x, y)
+                        .selected(settings.isAmbientEnabled())
+                        .onValueChange((checkbox, checked) -> settings.setAmbientEnabled(checked))
+                        .build()
+        );
+        y += ROW_STEP;
+
+        addRenderableWidget(new AbstractSliderButton(
+                x, y, INNER_WIDTH, 20,
+                ambientIntensityLabel(settings.getAmbientIntensity()),
+                settings.getAmbientIntensity()
+        ) {
+            @Override
+            protected void updateMessage() {
+                setMessage(ambientIntensityLabel((float) this.value));
+            }
+
+            @Override
+            protected void applyValue() {
+                settings.setAmbientIntensity((float) this.value);
+            }
+        });
+        y += ROW_STEP;
+
+        double spreadNorm = Math.max(0.0, Math.min(1.0, (settings.getAmbientSpread() - 0.15f) / 0.85f));
+        addRenderableWidget(new AbstractSliderButton(
+                x, y, INNER_WIDTH, 20,
+                ambientSpreadLabel(settings.getAmbientSpread()),
+                spreadNorm
+        ) {
+            @Override
+            protected void updateMessage() {
+                setMessage(ambientSpreadLabel(sliderToSpread(this.value)));
+            }
+
+            @Override
+            protected void applyValue() {
+                settings.setAmbientSpread(sliderToSpread(this.value));
+            }
+        });
+        y += ROW_STEP;
+
+        addRenderableWidget(
+                Checkbox.builder(Component.translatable("gui.cinemamod.settings.ambient_sidebars"), mc.font)
+                        .pos(x, y)
+                        .selected(settings.isAmbientSidebars())
+                        .onValueChange((checkbox, checked) -> settings.setAmbientSidebars(checked))
+                        .build()
+        );
+        y += ROW_STEP;
 
         addRenderableWidget(
                 Checkbox.builder(Component.translatable("gui.cinemamod.settings.mute_alt_tab"), mc.font)
-                        .pos(x, 110)
+                        .pos(x, y)
                         .selected(settings.isMuteWhenAltTabbed())
                         .onValueChange((checkbox, checked) -> settings.setMuteWhenAltTabbed(checked))
                         .build()
         );
+        y += ROW_STEP;
 
         addRenderableWidget(
                 Checkbox.builder(Component.translatable("gui.cinemamod.settings.hide_crosshair"), mc.font)
-                        .pos(x, 142)
+                        .pos(x, y)
                         .selected(settings.isHideCrosshair())
                         .onValueChange((checkbox, checked) -> settings.setHideCrosshair(checked))
                         .build()
         );
+        y += ROW_STEP;
 
+        int gap = 6;
+        int halfWidth = (INNER_WIDTH - gap) / 2;
         addRenderableWidget(Button.builder(
                         Component.translatable("gui.cinemamod.settings.resolution", settings.getBrowserResolution()),
                         button -> {
@@ -73,7 +137,7 @@ public class VideoSettingsScreen extends Screen {
                             button.setMessage(Component.translatable("gui.cinemamod.settings.resolution", settings.getBrowserResolution()));
                             shouldReloadScreen = true;
                         }
-                ).bounds(x, 174, 196, 20).build()
+                ).bounds(x, y, halfWidth, 20).build()
         );
 
         addRenderableWidget(Button.builder(
@@ -83,38 +147,47 @@ public class VideoSettingsScreen extends Screen {
                             button.setMessage(Component.translatable("gui.cinemamod.settings.refresh_rate", settings.getBrowserRefreshRate()));
                             shouldReloadScreen = true;
                         }
-                ).bounds(x, 206, 196, 20).build()
+                ).bounds(x + halfWidth + gap, y, INNER_WIDTH - halfWidth - gap, 20).build()
         );
+    }
+
+    private static float sliderToSpread(double sliderValue) {
+        return 0.15f + (float) Math.max(0.0, Math.min(1.0, sliderValue)) * 0.85f;
     }
 
     private static Component volumeLabel(float vol) {
         return Component.translatable("gui.cinemamod.settings.volume", Math.round(vol * 100f));
     }
 
-    private int panelBodyHeight() {
-        return Math.max(52, this.height - 128 - 16);
+    private static Component ambientIntensityLabel(float intensity) {
+        return Component.translatable("gui.cinemamod.settings.ambient_intensity", Math.round(intensity * 100f));
     }
 
-    private int panelBodyRows() {
-        return this.panelBodyHeight() / 16;
+    private static Component ambientSpreadLabel(float spread) {
+        return Component.translatable("gui.cinemamod.settings.ambient_spread", Math.round(spread * 100f));
     }
 
     private int panelLeft() {
-        return (this.width - 238) / 2;
+        return (this.width - PANEL_WIDTH) / 2;
+    }
+
+    private int topY() {
+        return Math.max(28, (this.height - 216) / 2);
     }
 
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
-        int panelX = panelLeft() + 3;
-        int panelH = Math.max(184, this.panelBodyRows() * 16 + 16);
-        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, PANEL_BACKGROUND, panelX, 64, 236, panelH);
+        int panelX = panelLeft();
+        int panelY = topY() - 12;
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, PANEL_BACKGROUND, panelX, panelY, PANEL_WIDTH, PANEL_HEIGHT);
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        graphics.centeredText(Minecraft.getInstance().font, this.title, this.width / 2, 54, 0xFFFFFFFF);
+        int titleY = Math.max(6, topY() - 24);
+        graphics.centeredText(Minecraft.getInstance().font, this.title, this.width / 2, titleY, 0xFFFFFFFF);
     }
 
     @Override

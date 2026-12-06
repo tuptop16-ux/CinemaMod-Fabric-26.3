@@ -12,5 +12,9 @@ public class ScreenBlockEntityRenderState extends BlockEntityRenderState {
     public float height = 1.0f;
     @Nullable
     public Identifier browserTexture;
+    @Nullable
+    public Identifier ambientTexture;
+    public float ambientSpreadX;
+    public float ambientSpreadY;
 
 }

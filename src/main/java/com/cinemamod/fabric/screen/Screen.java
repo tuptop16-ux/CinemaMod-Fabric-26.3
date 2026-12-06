@@ -219,11 +219,12 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
             if (mainFrame == null) {
                 return;
             }
+            String safeId = escapeJsSingleQuoted(video.getVideoInfo().getId());
             String startJs = video.getVideoInfo().getVideoService().getStartJs();
             if (startJs.contains("%s") && startJs.contains("%b")) {
-                startJs = String.format(Locale.US, startJs, video.getVideoInfo().getId(), video.getVideoInfo().isLivestream());
+                startJs = String.format(Locale.US, startJs, safeId, video.getVideoInfo().isLivestream());
             } else if (startJs.contains("%s")) {
-                startJs = String.format(Locale.US, startJs, video.getVideoInfo().getId());
+                startJs = String.format(Locale.US, startJs, safeId);
             }
             mainFrame.executeJavaScript(startJs, browser.getURL(), 0);
 
@@ -239,6 +240,14 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
                 }
             }
         }
+    }
+
+    private static String escapeJsSingleQuoted(String raw) {
+        if (raw == null) return "";
+        return raw.replace("\\", "\\\\")
+                .replace("'", "\\'")
+                .replace("\r", "")
+                .replace("\n", "");
     }
 
     public void placeBlockIfLoaded() {

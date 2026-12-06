@@ -123,6 +123,7 @@ public final class CefUtil {
         int w = Math.max(16, widthPx);
         int h = Math.max(16, heightPx);
         CefBrowserCinema browser = new CefBrowserCinema(cefClientInstance, startUrl, false, null, w, h);
+        browser.renderer.setAmbientSupport(false);
         browser.setCloseAllowed();
         browser.createImmediately();
         browser.resize(w, h);

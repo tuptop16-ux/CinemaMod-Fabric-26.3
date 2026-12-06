@@ -23,13 +23,35 @@ public class VideoSettings {
     private boolean hideCrosshair;
     private int browserResolution;
     private int browserRefreshRate;
+    private boolean ambientEnabled;
+    private float ambientIntensity;
+    private float ambientSpread;
+    private boolean ambientSidebars;
 
     public VideoSettings(float volume, boolean muteWhenAltTabbed, boolean hideCrosshair, int browserResolution, int browserRefreshRate) {
-        this.volume = volume;
+        this(volume, muteWhenAltTabbed, hideCrosshair, browserResolution, browserRefreshRate, true, 0.70f, 0.45f, true);
+    }
+
+    public VideoSettings(
+            float volume,
+            boolean muteWhenAltTabbed,
+            boolean hideCrosshair,
+            int browserResolution,
+            int browserRefreshRate,
+            boolean ambientEnabled,
+            float ambientIntensity,
+            float ambientSpread,
+            boolean ambientSidebars
+    ) {
+        setVolume(volume);
         this.muteWhenAltTabbed = muteWhenAltTabbed;
         this.hideCrosshair = hideCrosshair;
         this.browserResolution = browserResolution;
         this.browserRefreshRate = browserRefreshRate;
+        this.ambientEnabled = ambientEnabled;
+        setAmbientIntensity(ambientIntensity);
+        setAmbientSpread(ambientSpread);
+        this.ambientSidebars = ambientSidebars;
     }
 
     public VideoSettings() {
@@ -38,6 +60,10 @@ public class VideoSettings {
         hideCrosshair = true;
         browserResolution = 720;
         browserRefreshRate = 30;
+        ambientEnabled = true;
+        ambientIntensity = 0.70f;
+        ambientSpread = 0.45f;
+        ambientSidebars = true;
     }
 
     public float getVolume() {
@@ -96,6 +122,46 @@ public class VideoSettings {
         }
     }
 
+    public boolean isAmbientEnabled() {
+        return ambientEnabled;
+    }
+
+    public void setAmbientEnabled(boolean ambientEnabled) {
+        this.ambientEnabled = ambientEnabled;
+    }
+
+    public float getAmbientIntensity() {
+        return ambientIntensity;
+    }
+
+    public void setAmbientIntensity(float ambientIntensity) {
+        if (Float.isNaN(ambientIntensity)) {
+            this.ambientIntensity = 0.70f;
+            return;
+        }
+        this.ambientIntensity = Math.max(0.0f, Math.min(1.0f, ambientIntensity));
+    }
+
+    public float getAmbientSpread() {
+        return ambientSpread;
+    }
+
+    public void setAmbientSpread(float ambientSpread) {
+        if (Float.isNaN(ambientSpread)) {
+            this.ambientSpread = 0.45f;
+            return;
+        }
+        this.ambientSpread = Math.max(0.15f, Math.min(1.0f, ambientSpread));
+    }
+
+    public boolean isAmbientSidebars() {
+        return ambientSidebars;
+    }
+
+    public void setAmbientSidebars(boolean ambientSidebars) {
+        this.ambientSidebars = ambientSidebars;
+    }
+
     public void saveAsync() {
         CompletableFuture.runAsync(() -> {
             try {
@@ -121,6 +187,10 @@ public class VideoSettings {
         properties.setProperty("hide-crosshair-while-screen-loaded", String.valueOf(hideCrosshair));
         properties.setProperty("browser-resolution", String.valueOf(browserResolution));
         properties.setProperty("browser-refresh-rate", String.valueOf(browserRefreshRate));
+        properties.setProperty("ambient-enabled", String.valueOf(ambientEnabled));
+        properties.setProperty("ambient-intensity", String.valueOf(ambientIntensity));
+        properties.setProperty("ambient-spread", String.valueOf(ambientSpread));
+        properties.setProperty("ambient-sidebars", String.valueOf(ambientSidebars));
 
         try (FileOutputStream output = new FileOutputStream(file)) {
             properties.store(output, null);
@@ -139,11 +209,15 @@ public class VideoSettings {
         }
 
         try {
-            volume = Float.parseFloat(properties.getProperty("volume", "0.5"));
+            setVolume(Float.parseFloat(properties.getProperty("volume", "0.5")));
             muteWhenAltTabbed = Boolean.parseBoolean(properties.getProperty("mute-while-alt-tabbed", "true"));
             hideCrosshair = Boolean.parseBoolean(properties.getProperty("hide-crosshair-while-screen-loaded", "true"));
             browserResolution = Integer.parseInt(properties.getProperty("browser-resolution", "720"));
             browserRefreshRate = Integer.parseInt(properties.getProperty("browser-refresh-rate", "30"));
+            ambientEnabled = Boolean.parseBoolean(properties.getProperty("ambient-enabled", "true"));
+            setAmbientIntensity(Float.parseFloat(properties.getProperty("ambient-intensity", "0.70")));
+            setAmbientSpread(Float.parseFloat(properties.getProperty("ambient-spread", "0.45")));
+            ambientSidebars = Boolean.parseBoolean(properties.getProperty("ambient-sidebars", "true"));
         } catch (Exception e) {
             file.delete();
             save();
