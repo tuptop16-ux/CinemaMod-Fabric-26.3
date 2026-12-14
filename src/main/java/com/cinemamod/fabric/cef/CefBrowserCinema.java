@@ -16,13 +16,28 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CefBrowserCinema implements CefRenderHandler {
+
+    private static final String KILL_AUDIO_JS =
+            "(function(){try{"
+                    + "if(typeof th_volume==='function'){th_volume(0);}"
+                    + "if(typeof player!=='undefined'&&player){"
+                    + "if(typeof player.mute==='function')player.mute();"
+                    + "if(typeof player.stopVideo==='function')player.stopVideo();"
+                    + "if(typeof player.pauseVideo==='function')player.pauseVideo();"
+                    + "}"
+                    + "document.querySelectorAll('video,audio').forEach(function(m){"
+                    + "try{m.muted=true;m.volume=0;m.pause();m.removeAttribute('src');m.load();}catch(e){}"
+                    + "});"
+                    + "}catch(e){}})();";
 
     private final CefBrowser browser;
     public final CefBrowserCinemaRenderer renderer;
     private final Component dummyComponent = new Component() {};
     private final Rectangle browserRect = new Rectangle(0, 0, 800, 600);
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public CefBrowserCinema(CefClient client, String url, boolean transparent, CefRequestContext context) {
         this(client, url, transparent, context, 800, 600);
@@ -59,31 +74,54 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public CefFrame getMainFrame() {
-        return browser.getMainFrame();
+        return closed.get() ? null : browser.getMainFrame();
     }
 
     public String getURL() {
+        if (closed.get()) return "";
         String url = browser.getURL();
         return url != null ? url : "";
     }
 
     public void loadURL(String url) {
-        browser.loadURL(url);
+        if (!closed.get()) {
+            browser.loadURL(url);
+        }
+    }
+
+    public void setAudioMuted(boolean muted) {
+        try {
+            var m = browser.getClass().getMethod("setAudioMuted", boolean.class);
+            m.invoke(browser, muted);
+        } catch (Throwable ignored) {
+        }
+        try {
+            CefFrame frame = browser.getMainFrame();
+            if (frame != null) {
+                frame.executeJavaScript(
+                        "(function(){try{document.querySelectorAll('video,audio').forEach(function(e){e.muted="
+                                + (muted ? "true" : "false") + ";});}catch(e){}})();",
+                        "", 0
+                );
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public void goBack() {
-        if (browser.canGoBack()) {
+        if (!closed.get() && browser.canGoBack()) {
             browser.goBack();
         }
     }
 
     public void goForward() {
-        if (browser.canGoForward()) {
+        if (!closed.get() && browser.canGoForward()) {
             browser.goForward();
         }
     }
 
     public void sendKeyPress(int keyCode, int modifiers, long scanCode) {
+        if (closed.get()) return;
         CefBrowserCinemaKeyEvent keyEvent = new CefBrowserCinemaKeyEvent(
                 dummyComponent,
                 KeyEvent.KEY_PRESSED,
@@ -97,6 +135,7 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public void sendKeyRelease(int keyCode, int modifiers, long scanCode) {
+        if (closed.get()) return;
         CefBrowserCinemaKeyEvent keyEvent = new CefBrowserCinemaKeyEvent(
                 dummyComponent,
                 KeyEvent.KEY_RELEASED,
@@ -110,6 +149,7 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public void sendKeyTyped(char c, int modifiers) {
+        if (closed.get()) return;
         KeyEvent keyEvent = new KeyEvent(
                 dummyComponent,
                 KeyEvent.KEY_TYPED,
@@ -122,6 +162,7 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public void sendMouseMove(int mouseX, int mouseY) {
+        if (closed.get()) return;
         MouseEvent mouseEvent = new MouseEvent(
                 dummyComponent,
                 MouseEvent.MOUSE_MOVED,
@@ -136,6 +177,7 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public void sendMousePress(int mouseX, int mouseY, int button) {
+        if (closed.get()) return;
         MouseEvent mouseEvent = new MouseEvent(
                 dummyComponent,
                 MouseEvent.MOUSE_PRESSED,
@@ -151,6 +193,7 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public void sendMouseRelease(int mouseX, int mouseY, int button) {
+        if (closed.get()) return;
         MouseEvent releaseEvent = new MouseEvent(
                 dummyComponent,
                 MouseEvent.MOUSE_RELEASED,
@@ -179,6 +222,7 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public void sendMouseWheel(int mouseX, int mouseY, int mods, int amount, int rotation) {
+        if (closed.get()) return;
         MouseWheelEvent mouseWheelEvent = new MouseWheelEvent(
                 dummyComponent,
                 MouseEvent.MOUSE_WHEEL,
@@ -196,15 +240,46 @@ public class CefBrowserCinema implements CefRenderHandler {
     }
 
     public void resize(int width, int height) {
+        if (closed.get()) return;
         int w = Math.max(1, width);
         int h = Math.max(1, height);
         browserRect.setBounds(0, 0, w, h);
         browser.wasResized(w, h);
     }
 
+    /**
+     * Multi-stage guaranteed teardown: immediately mutes & pauses media, stops loading,
+     * navigates to about:blank to release audio context, then force-closes native browser.
+     */
     public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
         renderer.cleanup();
-        browser.close(true);
+        try {
+            CefFrame frame = browser.getMainFrame();
+            if (frame != null) {
+                frame.executeJavaScript(KILL_AUDIO_JS, "", 0);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            setAudioMuted(true);
+        } catch (Throwable ignored) {
+        }
+        try {
+            browser.stopLoad();
+        } catch (Throwable ignored) {
+        }
+        try {
+            browser.loadURL("about:blank");
+        } catch (Throwable ignored) {
+        }
+        try {
+            browser.setCloseAllowed();
+            browser.close(true);
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -238,6 +313,9 @@ public class CefBrowserCinema implements CefRenderHandler {
 
     @Override
     public void onPaint(CefBrowser browser, boolean popup, Rectangle[] dirtyRects, ByteBuffer buffer, int width, int height) {
+        if (closed.get()) {
+            return;
+        }
         renderer.onPaint(buffer, width, height);
     }
 

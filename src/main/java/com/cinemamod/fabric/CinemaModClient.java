@@ -15,6 +15,8 @@ import com.cinemamod.fabric.screen.ScreenManager;
 import com.cinemamod.fabric.service.VideoServiceManager;
 import com.cinemamod.fabric.util.ImageUtil;
 import com.cinemamod.fabric.util.NetworkUtil;
+import com.cinemamod.fabric.util.NtpTimeSync;
+import com.cinemamod.fabric.util.UpdateChecker;
 import com.cinemamod.fabric.video.list.VideoListManager;
 import com.cinemamod.fabric.video.queue.VideoQueue;
 import net.fabricmc.api.ClientModInitializer;
@@ -26,8 +28,11 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 
 import java.io.IOException;
+import java.util.Objects;
 
 public class CinemaModClient implements ClientModInitializer {
 
@@ -47,6 +52,8 @@ public class CinemaModClient implements ClientModInitializer {
     private VideoListManager videoListManager;
     private VideoQueue videoQueue;
     private int pendingReadyTicks = -1;
+    private int proximityTickCounter = 0;
+    private ResourceKey<Level> lastDimension = null;
 
     public VideoServiceManager getVideoServiceManager() {
         return videoServiceManager;
@@ -70,6 +77,28 @@ public class CinemaModClient implements ClientModInitializer {
 
     public VideoQueue getVideoQueue() {
         return videoQueue;
+    }
+
+    public void cleanupAllSessions() {
+        pendingReadyTicks = -1;
+        lastDimension = null;
+        if (screenManager != null) {
+            screenManager.unloadAll();
+        }
+        if (previewScreenManager != null) {
+            previewScreenManager.unloadAll();
+        }
+        VideoRequestBrowser.forceCloseIfOpen();
+        if (videoServiceManager != null) {
+            videoServiceManager.unregisterAll();
+        }
+        if (videoListManager != null) {
+            videoListManager.reset();
+        }
+        if (videoQueue != null) {
+            videoQueue.clear();
+        }
+        ImageUtil.clearCache();
     }
 
     @Override
@@ -102,6 +131,10 @@ public class CinemaModClient implements ClientModInitializer {
             CinemaMod.LOGGER.warning("Could not load video settings: " + e.getMessage());
         }
 
+        // Start async NTP sync for accurate playback position and check for updates
+        NtpTimeSync.syncAsync();
+        UpdateChecker.checkAsync();
+
         // Render screens & preview screens directly in world without entity/block culling issues
         LevelRenderEvents.COLLECT_SUBMITS.register(WorldScreenRenderer::render);
 
@@ -112,43 +145,58 @@ public class CinemaModClient implements ClientModInitializer {
             }
         });
 
-        // Prevent accidental Q-drop while actively watching a cinema screen & send delayed client_ready sync
+        // Tick watchdog: guarantee zero ghost audio on disconnect, dimension switch, or range/chunk exit
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            boolean connected = client.level != null && client.player != null && client.getConnection() != null;
+            if (!connected) {
+                if (screenManager.hasActiveScreen() || !screenManager.getScreens().isEmpty() || VideoRequestBrowser.hasOpenBrowser()) {
+                    cleanupAllSessions();
+                }
+                return;
+            }
+
+            ResourceKey<Level> currentDim = client.level.dimension();
+            if (lastDimension != null && !Objects.equals(lastDimension, currentDim)) {
+                screenManager.unloadAll();
+                previewScreenManager.unloadAll();
+                pendingReadyTicks = 20;
+            }
+            lastDimension = currentDim;
+
             if (pendingReadyTicks > 0) {
                 pendingReadyTicks--;
-                if (pendingReadyTicks == 0 && client.getConnection() != null) {
+                if (pendingReadyTicks == 0) {
                     NetworkUtil.sendClientReadyPacket();
                 }
             }
+
+            proximityTickCounter++;
+            if (proximityTickCounter >= 10) {
+                proximityTickCounter = 0;
+                screenManager.tickProximityCheck(client);
+            }
+
             if (screenManager.hasActiveScreen() && client.options != null) {
                 while (client.options.keyDrop.consumeClick()) {
-                    // swallow accidental drops while watching
+                    // swallow accidental Q-drops while watching
                 }
             }
         });
 
         // Notify server immediately on join and again 40 ticks later after shaders/chunks settle
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> client.execute(() -> {
+            lastDimension = client.level != null ? client.level.dimension() : null;
             NetworkUtil.sendClientReadyPacket();
             pendingReadyTicks = 40;
+            UpdateChecker.notifyPlayerOnce(client);
         }));
 
         // Cleanup everything cleanly on server disconnect
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
-            pendingReadyTicks = -1;
-            screenManager.unloadAll();
-            previewScreenManager.unloadAll();
-            videoServiceManager.unregisterAll();
-            videoListManager.reset();
-            videoQueue.clear();
-            ImageUtil.clearCache();
-        }));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(this::cleanupAllSessions));
 
         // Dispose JCEF on game exit
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            screenManager.unloadAll();
-            previewScreenManager.unloadAll();
-            ImageUtil.clearCache();
+            cleanupAllSessions();
             CefUtil.dispose();
         });
 

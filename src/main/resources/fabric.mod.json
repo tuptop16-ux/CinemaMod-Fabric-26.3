@@ -3,7 +3,7 @@
   "id": "cinemamod",
   "version": "${version}",
   "name": "CinemaMod",
-  "description": "Watch YouTube, Twitch, HLS, and direct media together in Minecraft 26.3!",
+  "description": "beloved fat little chud teto",
   "authors": [
     "ds58",
     "tuptop16-ux"
@@ -15,6 +15,9 @@
   "entrypoints": {
     "client": [
       "com.cinemamod.fabric.CinemaModClient"
+    ],
+    "modmenu": [
+      "com.cinemamod.fabric.modmenu.CinemaModMenuApi"
     ]
   },
   "mixins": [

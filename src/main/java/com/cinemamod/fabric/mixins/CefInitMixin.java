@@ -20,15 +20,30 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Scanner;
 import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * Loads JCEF native libraries and initializes CEF at the earliest point of Minecraft bootstrap.
+ * Loads JCEF native libraries, cleans lingering orphan CEF processes/locks,
+ * and initializes CEF at the earliest point of Minecraft bootstrap.
  */
 @Mixin(Main.class)
 public class CefInitMixin {
+
+    private static final String[] CEF_HELPER_MARKERS = {
+            "jcef_helper",
+            "jcef helper"
+    };
+
+    private static final String[] CEF_LOCK_FILES = {
+            "SingletonLock",
+            "SingletonCookie",
+            "SingletonSocket",
+            "LOCK"
+    };
 
     private static void setUnixExecutable(File file) {
         Set<PosixFilePermission> perms = new HashSet<>();
@@ -48,7 +63,86 @@ public class CefInitMixin {
         }
     }
 
+    private static void killLingeringCefProcesses() {
+        long selfPid = ProcessHandle.current().pid();
+        try {
+            ProcessHandle.allProcesses().forEach(handle -> {
+                try {
+                    if (handle.pid() == selfPid || !handle.isAlive()) {
+                        return;
+                    }
+                    if (!isCefHelper(handle)) {
+                        return;
+                    }
+                    if (isOrphan(handle)) {
+                        CinemaMod.LOGGER.warning("[CinemaMod] Terminating lingering orphan CEF helper PID " + handle.pid());
+                        handle.destroy();
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                        if (handle.isAlive()) {
+                            handle.destroyForcibly();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isCefHelper(ProcessHandle handle) {
+        ProcessHandle.Info info = handle.info();
+        Optional<String> cmd = info.command();
+        if (cmd.isPresent()) {
+            String lower = cmd.get().toLowerCase(Locale.ROOT);
+            for (String marker : CEF_HELPER_MARKERS) {
+                if (lower.contains(marker)) {
+                    return true;
+                }
+            }
+        }
+        Optional<String> cmdLine = info.commandLine();
+        if (cmdLine.isPresent()) {
+            String lower = cmdLine.get().toLowerCase(Locale.ROOT);
+            for (String marker : CEF_HELPER_MARKERS) {
+                if (lower.contains(marker)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOrphan(ProcessHandle handle) {
+        Optional<ProcessHandle> parent = handle.parent();
+        return parent.isEmpty() || !parent.get().isAlive();
+    }
+
+    private static void cleanupLockFilesInDir(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        for (String name : CEF_LOCK_FILES) {
+            File f = new File(dir, name);
+            if (f.exists()) {
+                for (int attempt = 0; attempt < 5; attempt++) {
+                    if (f.delete() || !f.exists()) {
+                        break;
+                    }
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     private static void cleanupStaleInstances(File librariesDir) {
+        cleanupLockFilesInDir(librariesDir);
         File[] children = librariesDir.listFiles();
         if (children == null) return;
         for (File child : children) {
@@ -63,6 +157,7 @@ public class CefInitMixin {
             } catch (NumberFormatException ignored) {
             }
             if (!alive) {
+                cleanupLockFilesInDir(child);
                 try (Stream<java.nio.file.Path> walk = Files.walk(child.toPath())) {
                     walk.sorted(Comparator.reverseOrder()).forEach(path -> {
                         try {
@@ -89,6 +184,7 @@ public class CefInitMixin {
         }
         System.setProperty("jcef.path", cinemaModLibrariesDir.getCanonicalPath());
 
+        killLingeringCefProcesses();
         cleanupStaleInstances(cinemaModLibrariesDir);
 
         ClassLoader cl = CefInitMixin.class.getClassLoader();

@@ -2,17 +2,24 @@ package com.cinemamod.fabric.cef;
 
 import com.cinemamod.fabric.CinemaMod;
 import com.cinemamod.fabric.CinemaModClient;
+import com.cinemamod.fabric.VideoSettings;
 import com.cinemamod.fabric.screen.Screen;
 import org.cef.CefApp;
 import org.cef.CefClient;
 import org.cef.CefSettings;
 import org.cef.browser.CefBrowser;
 import org.cef.handler.CefDisplayHandlerAdapter;
+import org.cef.handler.CefLifeSpanHandlerAdapter;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class CefUtil {
+
+    private static final int MAX_STARTUP_ATTEMPTS = 3;
+    private static final long RETRY_DELAY_MS = 2000L;
 
     private CefUtil() {}
 
@@ -32,17 +39,53 @@ public final class CefUtil {
                 instanceDir.mkdirs();
             }
 
-            String[] cefSwitches = new String[]{
-                    "--disable-gpu",
-                    "--disable-gpu-compositing",
-                    "--autoplay-policy=no-user-gesture-required",
-                    "--disable-web-security",
-                    "--disable-features=MediaSessionService",
-                    "--user-data-dir=" + instanceDir.getAbsolutePath()
-            };
+            VideoSettings earlySettings = VideoSettings.loadEarlyForCef();
+            boolean hwAccel = earlySettings.isHardwareAcceleration();
+            boolean adguardDns = earlySettings.isAdguardDns();
+            String lang = earlySettings.getBrowserLanguage();
 
-            if (!CefApp.startup(cefSwitches)) {
-                CinemaMod.LOGGER.warning("CefApp.startup returned false.");
+            CefDnsHelper.applyAdguardDns(instanceDir.toPath(), adguardDns);
+
+            List<String> switchList = new ArrayList<>();
+            if (!hwAccel) {
+                switchList.add("--disable-gpu");
+                switchList.add("--disable-gpu-compositing");
+            } else {
+                switchList.add("--enable-widevine-cdm");
+            }
+            switchList.add("--autoplay-policy=no-user-gesture-required");
+            switchList.add("--disable-web-security");
+            switchList.add("--disable-features=MediaSessionService");
+            switchList.add("--lang=" + lang);
+            switchList.add("--accept-lang=" + lang + ",en-US;q=0.9,en;q=0.8");
+            switchList.add("--user-data-dir=" + instanceDir.getAbsolutePath());
+
+            String[] cefSwitches = switchList.toArray(new String[0]);
+            CinemaMod.LOGGER.info("[CinemaMod] CEF switches (hwAccel=" + hwAccel + ", adguardDns=" + adguardDns + ", lang=" + lang + ")");
+
+            boolean started = false;
+            for (int attempt = 1; attempt <= MAX_STARTUP_ATTEMPTS; attempt++) {
+                try {
+                    if (CefApp.startup(cefSwitches)) {
+                        started = true;
+                        break;
+                    }
+                    CinemaMod.LOGGER.warning("[CinemaMod] CefApp.startup() returned false on attempt " + attempt);
+                } catch (Throwable t) {
+                    CinemaMod.LOGGER.warning("[CinemaMod] CefApp.startup() threw on attempt " + attempt + ": " + t.getMessage());
+                }
+                if (attempt < MAX_STARTUP_ATTEMPTS) {
+                    try {
+                        Thread.sleep(RETRY_DELAY_MS);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+
+            if (!started) {
+                CinemaMod.LOGGER.warning("[CinemaMod] CefApp.startup() failed after " + MAX_STARTUP_ATTEMPTS + " attempts.");
                 return false;
             }
 
@@ -51,6 +94,7 @@ public final class CefUtil {
             cefSettings.no_sandbox = true;
             cefSettings.cache_path = instanceDir.getAbsolutePath();
             cefSettings.resources_dir_path = jcefDir.getAbsolutePath();
+            cefSettings.locale = lang;
             File localesDir = new File(jcefDir, "locales");
             if (localesDir.exists()) {
                 cefSettings.locales_dir_path = localesDir.getAbsolutePath();
@@ -64,6 +108,13 @@ public final class CefUtil {
             cefAppInstance = CefApp.getInstance(cefSwitches, cefSettings, jcefDir);
             cefClientInstance = cefAppInstance.createClient();
             cefClientInstance.addLoadHandler(new CefBrowserCinemaLoadHandler());
+            cefClientInstance.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
+                @Override
+                public boolean doClose(CefBrowser browser) {
+                    // Always allow immediate native destruction so audio never lingers
+                    return false;
+                }
+            });
             cefClientInstance.addDisplayHandler(new CefDisplayHandlerAdapter() {
                 @Override
                 public boolean onConsoleMessage(

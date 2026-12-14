@@ -26,8 +26,19 @@ public class VideoRequestBrowser extends Screen {
 
     private EditBox urlField;
 
-    protected VideoRequestBrowser() {
+    public VideoRequestBrowser() {
         super(Component.translatable("gui.cinemamod.browser.title"));
+    }
+
+    public static boolean hasOpenBrowser() {
+        return browser != null;
+    }
+
+    public static void forceCloseIfOpen() {
+        if (browser != null) {
+            browser.close();
+            browser = null;
+        }
     }
 
     @Override

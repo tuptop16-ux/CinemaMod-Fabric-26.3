@@ -156,6 +156,10 @@ public final class NetworkUtil {
 
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_LOAD_SCREEN, (payload, context) ->
                 context.client().execute(() -> {
+                    Minecraft mc = context.client();
+                    if (mc.level == null || mc.player == null || mc.getConnection() == null) {
+                        return;
+                    }
                     CinemaModClient cd = CinemaModClient.getInstance();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {

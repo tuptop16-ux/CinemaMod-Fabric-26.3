@@ -1,6 +1,13 @@
 package com.cinemamod.fabric.screen;
 
+import com.cinemamod.fabric.CinemaModClient;
+import com.cinemamod.fabric.VideoSettings;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.HashSet;
@@ -18,7 +25,66 @@ public class ScreenManager {
     }
 
     public void registerChunkListener() {
-        // Rendered directly via WorldScreenRenderer without placing world blocks
+        ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+            ChunkPos unloadedPos = chunk.getPos();
+            for (Screen screen : screens.values()) {
+                int cx = screen.getX() >> 4;
+                int cz = screen.getZ() >> 4;
+                if (cx == unloadedPos.x() && cz == unloadedPos.z()) {
+                    screen.suspendForRange();
+                }
+            }
+        });
+    }
+
+    /**
+     * Checks chunk loaded state and distance to player every few ticks so audio NEVER leaks
+     * when leaving the theater area, teleporting, or moving out of range.
+     */
+    public void tickProximityCheck(Minecraft client) {
+        if (client == null || client.level == null || client.player == null || client.getConnection() == null) {
+            if (hasAnyLoadedOrSuspendedScreen()) {
+                unloadAll();
+            }
+            return;
+        }
+        CinemaModClient modClient = CinemaModClient.getInstance();
+        VideoSettings settings = modClient != null ? modClient.getVideoSettings() : null;
+        int maxDist = settings != null ? settings.getMaxAudioDistance() : 64;
+        double maxDistSq = maxDist > 0 ? (double) maxDist * maxDist : Double.POSITIVE_INFINITY;
+        double resumeDist = maxDist > 8 ? maxDist - 4.0 : maxDist * 0.85;
+        double resumeDistSq = maxDist > 0 ? resumeDist * resumeDist : Double.POSITIVE_INFINITY;
+
+        Vec3 playerPos = client.player.position();
+        for (Screen screen : screens.values()) {
+            int cx = screen.getX() >> 4;
+            int cz = screen.getZ() >> 4;
+            boolean chunkLoaded = client.level.hasChunk(cx, cz);
+
+            double dx = playerPos.x() - screen.getCenterX();
+            double dy = playerPos.y() - screen.getCenterY();
+            double dz = playerPos.z() - screen.getCenterZ();
+            double distSq = dx * dx + dy * dy + dz * dz;
+
+            if (screen.hasBrowser()) {
+                if (!chunkLoaded || distSq > maxDistSq) {
+                    screen.suspendForRange();
+                }
+            } else if (screen.isSuspendedByRange()) {
+                if (chunkLoaded && distSq <= resumeDistSq) {
+                    screen.resumeFromRangeIfValid();
+                }
+            }
+        }
+    }
+
+    private boolean hasAnyLoadedOrSuspendedScreen() {
+        for (Screen screen : screens.values()) {
+            if (screen.hasBrowser() || screen.isSuspendedByRange()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Collection<Screen> getScreens() {
@@ -50,7 +116,6 @@ public class ScreenManager {
     public void registerScreen(Screen screen) {
         Screen old = screens.get(screen.getPos());
         if (old != null) {
-            // Preserve active browser ONLY if dimensions/facing/visibility match and just refreshed, otherwise clean reset
             if (old.hasBrowser()
                     && Float.compare(old.getWidth(), screen.getWidth()) == 0
                     && Float.compare(old.getHeight(), screen.getHeight()) == 0
@@ -80,6 +145,20 @@ public class ScreenManager {
         return null;
     }
 
+    @Nullable
+    public Screen getPrimaryActiveScreen() {
+        Screen fallback = null;
+        for (Screen screen : screens.values()) {
+            if (screen.hasBrowser() && screen.getVideo() != null) {
+                return screen;
+            }
+            if (screen.hasBrowser() && fallback == null) {
+                fallback = screen;
+            }
+        }
+        return fallback;
+    }
+
     public boolean hasActiveScreen() {
         for (Screen screen : screens.values()) {
             if (screen.hasBrowser()) {
@@ -87,6 +166,30 @@ public class ScreenManager {
             }
         }
         return false;
+    }
+
+    public void applySubtitlesToAll(boolean enabled) {
+        for (Screen screen : screens.values()) {
+            if (screen.hasBrowser()) {
+                screen.applySubtitles(enabled);
+            }
+        }
+    }
+
+    public void applyVolumeToAll() {
+        for (Screen screen : screens.values()) {
+            if (screen.hasBrowser()) {
+                screen.applySavedVolume();
+            }
+        }
+    }
+
+    public void reloadAll() {
+        for (Screen screen : screens.values()) {
+            if (screen.hasBrowser()) {
+                screen.reload();
+            }
+        }
     }
 
     public void unloadAll() {

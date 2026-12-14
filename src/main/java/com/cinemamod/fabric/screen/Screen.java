@@ -1,15 +1,15 @@
 package com.cinemamod.fabric.screen;
 
 import com.cinemamod.fabric.CinemaModClient;
-import com.cinemamod.fabric.block.ScreenBlock;
+import com.cinemamod.fabric.VideoSettings;
 import com.cinemamod.fabric.buffer.FriendlyByteBufSerializable;
 import com.cinemamod.fabric.cef.CefBrowserCinema;
 import com.cinemamod.fabric.cef.CefUtil;
+import com.cinemamod.fabric.util.NtpTimeSync;
 import com.cinemamod.fabric.video.Video;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.world.level.block.Blocks;
 import org.cef.browser.CefFrame;
 
 import java.util.ArrayList;
@@ -34,6 +34,7 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
     private transient BlockPos blockPos;
     private transient String loadedServiceName;
     private transient boolean browserLoaded;
+    private transient boolean suspendedByRange;
 
     public Screen(int x, int y, int z, String facing, int width, int height, boolean visible, boolean muted) {
         this();
@@ -74,6 +75,18 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
         return getPos();
     }
 
+    public double getCenterX() {
+        return x + 0.5;
+    }
+
+    public double getCenterY() {
+        return y + height * 0.5;
+    }
+
+    public double getCenterZ() {
+        return z + 0.5;
+    }
+
     public String getFacing() {
         return facing;
     }
@@ -100,6 +113,10 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
 
     public void markBrowserLoaded(boolean loaded) {
         this.browserLoaded = loaded;
+    }
+
+    public boolean isSuspendedByRange() {
+        return suspendedByRange;
     }
 
     private float computeTargetVolume() {
@@ -146,7 +163,9 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
 
     public void reload() {
         if (video != null) {
-            loadVideo(video);
+            Video v = video;
+            closeBrowserInternal(false);
+            loadVideo(v);
         }
     }
 
@@ -154,6 +173,8 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
         if (video == null || video.getVideoInfo() == null || video.getVideoInfo().getVideoService() == null) {
             return;
         }
+        this.suspendedByRange = false;
+
         String serviceName = video.getVideoInfo().getVideoService().getName();
         if (this.video != null && browser != null
                 && Objects.equals(this.video.getVideoInfo().getId(), video.getVideoInfo().getId())
@@ -172,7 +193,7 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
             return;
         }
 
-        closeBrowser();
+        closeBrowserInternal(false);
         this.video = video;
         this.browserLoaded = false;
         this.loadedServiceName = serviceName;
@@ -184,13 +205,55 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
         browser = CefUtil.createBrowser(urlWithVol, this);
     }
 
+    /**
+     * Suspends browser and kills audio immediately when player leaves chunk/distance range,
+     * while remembering video metadata so walking back in range resumes smoothly if still playing.
+     */
+    public void suspendForRange() {
+        if (browser != null) {
+            closeBrowserInternal(false);
+            if (this.video != null) {
+                this.suspendedByRange = true;
+            }
+        }
+    }
+
+    public void resumeFromRangeIfValid() {
+        if (!suspendedByRange || browser != null || video == null || video.getVideoInfo() == null) {
+            return;
+        }
+        if (!video.getVideoInfo().isLivestream()) {
+            long elapsedSec = (NtpTimeSync.nowMillis() - video.getStartedAt()) / 1000L;
+            if (elapsedSec >= video.getVideoInfo().getDurationSeconds()) {
+                // Video already ended while player was away
+                this.video = null;
+                this.suspendedByRange = false;
+                return;
+            }
+        }
+        Video pending = this.video;
+        this.suspendedByRange = false;
+        loadVideo(pending);
+    }
+
+    /**
+     * Explicit unload (server unload_screen / disconnect / removal). Clears video state completely.
+     */
     public void closeBrowser() {
+        closeBrowserInternal(true);
+    }
+
+    private void closeBrowserInternal(boolean clearVideo) {
         if (browser != null) {
             browser.close();
             browser = null;
         }
         browserLoaded = false;
         loadedServiceName = null;
+        if (clearVideo) {
+            video = null;
+            suspendedByRange = false;
+        }
     }
 
     public Video getVideo() {
@@ -199,17 +262,26 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
 
     public void setVideoVolume(float volume) {
         if (browser != null && video != null) {
+            float clamped = Math.max(0.0f, Math.min(1.0f, volume));
+            browser.setAudioMuted(clamped <= 0.001f);
             CefFrame mainFrame = browser.getMainFrame();
             if (mainFrame == null) {
                 return;
             }
             String js = video.getVideoInfo().getVideoService().getSetVolumeJs();
-            if (js.contains("%d")) {
-                js = String.format(Locale.US, js, Math.round(volume * 100f));
-            } else if (js.contains("%f")) {
-                js = String.format(Locale.US, js, volume);
+            if (js == null || js.isBlank()) {
+                return;
             }
-            mainFrame.executeJavaScript(js, browser.getURL(), 0);
+            if (js.contains("%d")) {
+                js = String.format(Locale.US, js, Math.round(clamped * 100f));
+            } else if (js.contains("%f")) {
+                js = String.format(Locale.US, js, clamped);
+            }
+            // Generation-guarded retry wrapper so early calls before player init are never lost
+            String wrapped = "(function(){window.__thVolGen=(window.__thVolGen||0)+1;var g=window.__thVolGen;var t=0;"
+                    + "var f=function(){if(g!==window.__thVolGen)return;try{" + js
+                    + "}catch(e){if(t++<25)setTimeout(f,200);}};f();})();";
+            mainFrame.executeJavaScript(wrapped, browser.getURL(), 0);
         }
     }
 
@@ -221,25 +293,77 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
             }
             String safeId = escapeJsSingleQuoted(video.getVideoInfo().getId());
             String startJs = video.getVideoInfo().getVideoService().getStartJs();
-            if (startJs.contains("%s") && startJs.contains("%b")) {
-                startJs = String.format(Locale.US, startJs, safeId, video.getVideoInfo().isLivestream());
-            } else if (startJs.contains("%s")) {
-                startJs = String.format(Locale.US, startJs, safeId);
+            if (startJs != null && !startJs.isBlank()) {
+                if (startJs.contains("%s") && startJs.contains("%b")) {
+                    startJs = String.format(Locale.US, startJs, safeId, video.getVideoInfo().isLivestream());
+                } else if (startJs.contains("%s")) {
+                    startJs = String.format(Locale.US, startJs, safeId);
+                }
+                String wrappedStart = "(function(){var t=0;var f=function(){try{" + startJs
+                        + "}catch(e){if(t++<25)setTimeout(f,200);}};f();})();";
+                mainFrame.executeJavaScript(wrappedStart, browser.getURL(), 0);
             }
-            mainFrame.executeJavaScript(startJs, browser.getURL(), 0);
 
             if (!video.getVideoInfo().isLivestream()) {
-                long millisSinceStart = System.currentTimeMillis() - video.getStartedAt();
+                long millisSinceStart = NtpTimeSync.nowMillis() - video.getStartedAt();
                 long secondsSinceStart = Math.max(0L, millisSinceStart / 1000L);
                 if (secondsSinceStart < video.getVideoInfo().getDurationSeconds()) {
                     String seekJs = video.getVideoInfo().getVideoService().getSeekJs();
-                    if (seekJs.contains("%d")) {
-                        seekJs = String.format(Locale.US, seekJs, secondsSinceStart);
+                    if (seekJs != null && !seekJs.isBlank()) {
+                        if (seekJs.contains("%d")) {
+                            seekJs = String.format(Locale.US, seekJs, secondsSinceStart);
+                        }
+                        String wrappedSeek = "(function(){var t=0;var f=function(){try{" + seekJs
+                                + "}catch(e){if(t++<25)setTimeout(f,200);}};f();})();";
+                        mainFrame.executeJavaScript(wrappedSeek, browser.getURL(), 0);
                     }
-                    mainFrame.executeJavaScript(seekJs, browser.getURL(), 0);
                 }
             }
+
+            CinemaModClient modClient = CinemaModClient.getInstance();
+            if (modClient != null && modClient.getVideoSettings() != null && modClient.getVideoSettings().isSubtitlesEnabled()) {
+                applySubtitles(true, true);
+            }
         }
+    }
+
+    public void applySubtitles(boolean enabled) {
+        applySubtitles(enabled, false);
+    }
+
+    private void applySubtitles(boolean enabled, boolean delayed) {
+        if (browser == null || video == null || video.getVideoInfo() == null || video.getVideoInfo().getVideoService() == null) {
+            return;
+        }
+        String serviceName = video.getVideoInfo().getVideoService().getName();
+        if (serviceName == null || !serviceName.equalsIgnoreCase("YOUTUBE")) {
+            return;
+        }
+        CefFrame mainFrame = browser.getMainFrame();
+        if (mainFrame == null) {
+            return;
+        }
+        CinemaModClient modClient = CinemaModClient.getInstance();
+        VideoSettings settings = modClient != null ? modClient.getVideoSettings() : null;
+        String lang = settings != null ? settings.getBrowserLanguage() : "ko-KR";
+        String langCode = lang.contains("-") ? lang.substring(0, lang.indexOf('-')) : lang;
+        String safeLang = escapeJsSingleQuoted(langCode.toLowerCase(Locale.ROOT));
+
+        String body;
+        if (enabled) {
+            body = "if(typeof player!=='undefined'&&player&&player.loadModule){"
+                    + "player.loadModule('captions');"
+                    + "player.setOption('captions','track',{'languageCode':'" + safeLang + "'});"
+                    + "}";
+        } else {
+            body = "if(typeof player!=='undefined'&&player&&player.unloadModule){"
+                    + "player.unloadModule('captions');"
+                    + "}";
+        }
+        String js = delayed
+                ? "setTimeout(function(){" + body + "}, 1000);"
+                : "(function(){try{" + body + "}catch(e){}})();";
+        mainFrame.executeJavaScript(js, browser.getURL(), 0);
     }
 
     private static String escapeJsSingleQuoted(String raw) {

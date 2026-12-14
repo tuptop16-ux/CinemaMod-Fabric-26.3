@@ -19,6 +19,10 @@ repositories {
         name = 'JetBrains JCEF'
         url = 'https://cache-redirector.jetbrains.com/intellij-dependencies'
     }
+    maven {
+        name = 'Terraformers'
+        url = 'https://maven.terraformersmc.com/releases/'
+    }
 }
 
 dependencies {
@@ -28,6 +32,8 @@ dependencies {
 
     implementation "org.jetbrains.intellij.deps.jcef:jcef:${project.jcef_version}"
     include "org.jetbrains.intellij.deps.jcef:jcef:${project.jcef_version}"
+
+    compileOnly "com.terraformersmc:modmenu:22.0.0-rc.1"
 }
 
 processResources {
@@ -44,9 +50,6 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
-    }
     sourceCompatibility = JavaVersion.VERSION_25
     targetCompatibility = JavaVersion.VERSION_25
     withSourcesJar()
