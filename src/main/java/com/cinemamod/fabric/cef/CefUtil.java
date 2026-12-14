@@ -155,6 +155,22 @@ public final class CefUtil {
             }
         } catch (Throwable ignored) {
         }
+        // Guarantee no lingering jcef_helper child process keeps Minecraft/JAR locked after exit
+        try {
+            ProcessHandle.current().descendants().forEach(h -> {
+                try {
+                    String cmd = h.info().command().orElse("").toLowerCase();
+                    if (cmd.contains("jcef_helper") || cmd.contains("jcef helper")) {
+                        h.destroy();
+                        if (h.isAlive()) {
+                            h.destroyForcibly();
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     public static boolean isInit() {
