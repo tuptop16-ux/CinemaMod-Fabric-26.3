@@ -16,12 +16,14 @@ import com.cinemamod.fabric.service.VideoServiceManager;
 import com.cinemamod.fabric.util.ImageUtil;
 import com.cinemamod.fabric.util.NetworkUtil;
 import com.cinemamod.fabric.util.NtpTimeSync;
+import com.cinemamod.fabric.util.OwnedVideoTracker;
 import com.cinemamod.fabric.util.UpdateChecker;
 import com.cinemamod.fabric.video.list.VideoListManager;
 import com.cinemamod.fabric.video.queue.VideoQueue;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
@@ -98,6 +100,7 @@ public class CinemaModClient implements ClientModInitializer {
         if (videoQueue != null) {
             videoQueue.clear();
         }
+        OwnedVideoTracker.clear();
         ImageUtil.clearCache();
     }
 
@@ -130,6 +133,9 @@ public class CinemaModClient implements ClientModInitializer {
         } catch (IOException e) {
             CinemaMod.LOGGER.warning("Could not load video settings: " + e.getMessage());
         }
+
+        // Track local /rq, /request, /rqlist commands to identify self-requested videos
+        ClientSendMessageEvents.COMMAND.register(OwnedVideoTracker::onLocalRequestCommand);
 
         // Start async NTP sync for accurate playback position and check for updates
         NtpTimeSync.syncAsync();

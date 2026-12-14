@@ -31,6 +31,7 @@
   "gui.cinemamod.v2.skip": "⏭ 스킵",
   "gui.cinemamod.v2.skip.hint": "현재 영상 스킵 투표 (/voteskip)",
   "gui.cinemamod.v2.seek_tooltip": "%s 위치로 이동 (클릭/드래그)",
+  "gui.cinemamod.v2.seek_owner_only": "내가 신청한 영상만 시간 조절/일시정지가 가능합니다",
   "gui.cinemamod.v2.settings.hwaccel": "하드웨어 가속",
   "gui.cinemamod.v2.settings.hwaccel.hint": "재시작 필요. GPU 하드웨어 가속 및 Widevine DRM을 활성화합니다. 일부 GPU에서 검은 화면이 나오면 끄세요.",
   "gui.cinemamod.v2.settings.adguard": "AdGuard DNS",

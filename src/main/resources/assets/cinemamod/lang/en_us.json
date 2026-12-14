@@ -31,6 +31,7 @@
   "gui.cinemamod.v2.skip": "⏭ Skip",
   "gui.cinemamod.v2.skip.hint": "Vote to skip current video (/voteskip)",
   "gui.cinemamod.v2.seek_tooltip": "Seek to %s (click or drag)",
+  "gui.cinemamod.v2.seek_owner_only": "Only the requester can seek or pause this video",
   "gui.cinemamod.v2.settings.hwaccel": "Hardware Accel",
   "gui.cinemamod.v2.settings.hwaccel.hint": "Requires restart. Enables GPU acceleration and Widevine DRM. Turn off if black screen occurs.",
   "gui.cinemamod.v2.settings.adguard": "AdGuard DNS",

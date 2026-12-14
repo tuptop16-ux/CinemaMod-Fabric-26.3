@@ -176,6 +176,7 @@ public final class NetworkUtil {
                         }
                         CinemaMod.LOGGER.info("[CinemaMod] Loading video on screen " + pos + ": "
                                 + video.getVideoInfo().getTitle() + " (" + video.getVideoInfo().getId() + ")");
+                        OwnedVideoTracker.onScreenVideoLoaded(video.getVideoInfo());
                         screen.loadVideo(video);
                     } finally {
                         buf.release();
@@ -256,6 +257,11 @@ public final class NetworkUtil {
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         cd.getVideoQueue().fromBytes(buf);
+                        for (var qv : cd.getVideoQueue().getVideos()) {
+                            if (qv.isOwner() && qv.getVideoInfo() != null) {
+                                OwnedVideoTracker.markOwnedId(qv.getVideoInfo().getId());
+                            }
+                        }
                         if (context.client().gui.screen() instanceof VideoQueueScreen videoQueueScreen && videoQueueScreen.videoQueueWidget != null) {
                             videoQueueScreen.videoQueueWidget.update();
                         }

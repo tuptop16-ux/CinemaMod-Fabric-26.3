@@ -83,6 +83,7 @@ public class VideoRequestBrowser extends Screen {
         }
         String url = urlField != null && urlField.isFocused() ? urlField.getValue() : browser.getURL();
         if (url != null && !url.isBlank() && mc.player != null && mc.player.connection != null) {
+            com.cinemamod.fabric.util.OwnedVideoTracker.markFromUrlOrArg(url.trim());
             mc.player.connection.sendCommand("request " + url.trim());
             onClose();
         }

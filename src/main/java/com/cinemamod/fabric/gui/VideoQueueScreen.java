@@ -5,6 +5,7 @@ import com.cinemamod.fabric.VideoSettings;
 import com.cinemamod.fabric.gui.widget.VideoQueueWidget;
 import com.cinemamod.fabric.util.ImageUtil;
 import com.cinemamod.fabric.util.NetworkUtil;
+import com.cinemamod.fabric.util.OwnedVideoTracker;
 import com.cinemamod.fabric.util.UpdateChecker;
 import com.cinemamod.fabric.video.Video;
 import com.cinemamod.fabric.video.VideoInfo;
@@ -252,7 +253,16 @@ public class VideoQueueScreen extends Screen {
         }
     }
 
+    private boolean isCurrentVideoOwned() {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        if (s == null || s.getVideo() == null || s.getVideo().getVideoInfo() == null) {
+            return false;
+        }
+        return OwnedVideoTracker.isOwnedByLocalPlayer(s.getVideo().getVideoInfo());
+    }
+
     private void performTogglePause() {
+        if (!isCurrentVideoOwned()) return;
         com.cinemamod.fabric.screen.Screen s = activeScreen();
         if (s == null || s.getVideo() == null) return;
         boolean nowPaused = s.togglePaused();
@@ -263,6 +273,7 @@ public class VideoQueueScreen extends Screen {
     }
 
     private void performRelativeSeek(long deltaSec) {
+        if (!isCurrentVideoOwned()) return;
         com.cinemamod.fabric.screen.Screen s = activeScreen();
         if (s == null || s.getVideo() == null || s.getVideo().getVideoInfo() == null) return;
         if (s.getVideo().getVideoInfo().isLivestream()) return;
@@ -271,6 +282,7 @@ public class VideoQueueScreen extends Screen {
     }
 
     private void performAbsoluteSeek(long targetSec) {
+        if (!isCurrentVideoOwned()) return;
         com.cinemamod.fabric.screen.Screen s = activeScreen();
         if (s == null || s.getVideo() == null || s.getVideo().getVideoInfo() == null) return;
         if (s.getVideo().getVideoInfo().isLivestream()) return;
@@ -281,6 +293,7 @@ public class VideoQueueScreen extends Screen {
     }
 
     private void performReplay() {
+        if (!isCurrentVideoOwned()) return;
         com.cinemamod.fabric.screen.Screen s = activeScreen();
         if (s == null || s.getVideo() == null) return;
         s.setPaused(false);
@@ -297,10 +310,11 @@ public class VideoQueueScreen extends Screen {
         Video v = s != null ? s.getVideo() : null;
         VideoInfo info = v != null ? v.getVideoInfo() : null;
         boolean hasVideo = info != null;
-        boolean seekable = hasVideo && !info.isLivestream() && info.getDurationSeconds() > 0;
+        boolean owned = hasVideo && OwnedVideoTracker.isOwnedByLocalPlayer(info);
+        boolean seekable = owned && !info.isLivestream() && info.getDurationSeconds() > 0;
 
         if (pauseResumeBtn != null) {
-            pauseResumeBtn.active = hasVideo;
+            pauseResumeBtn.active = owned;
             pauseResumeBtn.setMessage(pauseLabel(hasVideo && s.isPaused()));
         }
         if (seekBack30Btn != null) seekBack30Btn.active = seekable;
@@ -329,7 +343,7 @@ public class VideoQueueScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && isInSeekBar(event.x(), event.y())) {
+        if (event.button() == 0 && isInSeekBar(event.x(), event.y()) && isCurrentVideoOwned()) {
             draggingSeekBar = true;
             dragPreviewSeconds = mouseXToSeconds(event.x());
             return true;
@@ -491,7 +505,8 @@ public class VideoQueueScreen extends Screen {
             seekBarH = barH;
             seekBarVisible = true;
 
-            boolean hovered = draggingSeekBar || isInSeekBar(mouseX, mouseY);
+            boolean owned = OwnedVideoTracker.isOwnedByLocalPlayer(info);
+            boolean hovered = (draggingSeekBar && owned) || isInSeekBar(mouseX, mouseY);
             g.fill(seekBarX, seekBarY, seekBarX + seekBarW, seekBarY + seekBarH, UiTheme.progressTrack());
 
             int filledW = Math.round(seekBarW * progress);
@@ -499,22 +514,30 @@ public class VideoQueueScreen extends Screen {
                 g.fill(seekBarX, seekBarY, seekBarX + filledW, seekBarY + seekBarH, UiTheme.accent());
             }
 
-            // Draggable knob handle
-            int knobX = seekBarX + filledW;
-            int knobHalf = hovered ? 4 : 3;
-            int knobTop = seekBarY - (hovered ? 3 : 2);
-            int knobBottom = seekBarY + seekBarH + (hovered ? 3 : 2);
-            g.fill(knobX - knobHalf, knobTop, knobX + knobHalf, knobBottom, 0xFFFFFFFF);
-            g.fill(knobX - knobHalf + 1, knobTop + 1, knobX + knobHalf - 1, knobBottom - 1, UiTheme.accent());
+            // Draggable knob handle only when player owns this video
+            if (owned) {
+                int knobX = seekBarX + filledW;
+                int knobHalf = hovered ? 4 : 3;
+                int knobTop = seekBarY - (hovered ? 3 : 2);
+                int knobBottom = seekBarY + seekBarH + (hovered ? 3 : 2);
+                g.fill(knobX - knobHalf, knobTop, knobX + knobHalf, knobBottom, 0xFFFFFFFF);
+                g.fill(knobX - knobHalf + 1, knobTop + 1, knobX + knobHalf - 1, knobBottom - 1, UiTheme.accent());
+            }
 
             g.text(mc.font, timeStr, seekBarX + seekBarW + 6, seekBarY - 1,
                     draggingSeekBar ? UiTheme.textPrimary() : UiTheme.textMuted(), false);
 
             if (hovered && !draggingSeekBar) {
-                long hoverSec = mouseXToSeconds(mouseX);
-                g.setTooltipForNextFrame(mc.font,
-                        Component.translatable("gui.cinemamod.v2.seek_tooltip", formatTime(hoverSec)),
-                        mouseX, mouseY);
+                if (owned) {
+                    long hoverSec = mouseXToSeconds(mouseX);
+                    g.setTooltipForNextFrame(mc.font,
+                            Component.translatable("gui.cinemamod.v2.seek_tooltip", formatTime(hoverSec)),
+                            mouseX, mouseY);
+                } else {
+                    g.setTooltipForNextFrame(mc.font,
+                            Component.translatable("gui.cinemamod.v2.seek_owner_only"),
+                            mouseX, mouseY);
+                }
             }
         } else {
             seekBarVisible = false;
