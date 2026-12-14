@@ -69,7 +69,7 @@ public class VideoQueueWidgetEntry extends ObjectSelectionList.Entry<VideoQueueW
             int thumbW = Math.round(thumbH * 16f / 9f);
             int thumbX = x + 5;
             int thumbY = y + 3;
-            Identifier thumb = ImageUtil.getCachedTextureIfReady(info.getThumbnailUrl());
+            Identifier thumb = ImageUtil.getThumbnailForVideo(info);
             if (thumb != null) {
                 graphics.blit(thumb, thumbX, thumbY, thumbX + thumbW, thumbY + thumbH, 0f, 1f, 0f, 1f);
             } else {

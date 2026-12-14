@@ -24,6 +24,10 @@ public class Video implements FriendlyByteBufSerializable<Video> {
         return startedAt;
     }
 
+    public void setStartedAt(long startedAt) {
+        this.startedAt = startedAt;
+    }
+
     @Override
     public Video fromBytes(FriendlyByteBuf buf) {
         videoInfo = new VideoInfo().fromBytes(buf);

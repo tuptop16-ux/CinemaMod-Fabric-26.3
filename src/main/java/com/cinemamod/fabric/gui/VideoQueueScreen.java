@@ -5,7 +5,6 @@ import com.cinemamod.fabric.VideoSettings;
 import com.cinemamod.fabric.gui.widget.VideoQueueWidget;
 import com.cinemamod.fabric.util.ImageUtil;
 import com.cinemamod.fabric.util.NetworkUtil;
-import com.cinemamod.fabric.util.NtpTimeSync;
 import com.cinemamod.fabric.util.UpdateChecker;
 import com.cinemamod.fabric.video.Video;
 import com.cinemamod.fabric.video.VideoInfo;
@@ -17,17 +16,20 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 /**
- * Modern Neo-style unified CinemaMod dashboard combining:
- * - Now Playing card (thumbnail, title, author, live progress bar)
- * - Scrollable queue list with voting & removal
- * - Quick bottom bar (Cinema Volume slider, CC subtitles, resolution, FPS)
- * - Quick access to Request Browser, UI Theme Editor, Settings, and Update badge
+ * Full-featured unified CinemaMod dashboard:
+ * - Now Playing card with JPEG/PNG thumbnail, interactive click/drag Seek Bar,
+ *   Pause/Resume, -30s/-10s/+10s/+30s seek buttons, Replay & VoteSkip
+ * - Scrollable Queue list with thumbnails, voting, and removal
+ * - Bottom control bar (Cinema Volume slider, CC toggle, Resolution, FPS)
+ * - Header quick actions (Browser, History, UI Theme, Settings, Update badge)
  */
 public class VideoQueueScreen extends Screen {
 
@@ -46,6 +48,24 @@ public class VideoQueueScreen extends Screen {
     private int footerY;
     private boolean shouldReloadScreen;
 
+    // Interactive seek bar bounds (computed in renderNowPlayingCard, used by mouse handlers)
+    private int seekBarX;
+    private int seekBarY;
+    private int seekBarW;
+    private int seekBarH;
+    private boolean seekBarVisible;
+    private boolean draggingSeekBar;
+    private long dragPreviewSeconds;
+
+    // Playback control buttons on the Now Playing card
+    private Button pauseResumeBtn;
+    private Button seekBack30Btn;
+    private Button seekBack10Btn;
+    private Button seekFwd10Btn;
+    private Button seekFwd30Btn;
+    private Button replayBtn;
+    private Button skipBtn;
+
     public VideoQueueScreen() {
         super(Component.translatable("gui.cinemamod.queue.title"));
     }
@@ -57,8 +77,8 @@ public class VideoQueueScreen extends Screen {
         VideoSettings settings = modClient.getVideoSettings();
         boolean compact = settings.isUiCompactMode();
 
-        panelW = Math.min(compact ? 420 : 540, this.width - 20);
-        panelH = Math.min(compact ? 270 : 328, this.height - 20);
+        panelW = Math.min(compact ? 450 : 560, this.width - 16);
+        panelH = Math.min(compact ? 290 : 348, this.height - 16);
         panelX = (this.width - panelW) / 2;
         panelY = (this.height - panelH) / 2;
 
@@ -73,42 +93,92 @@ public class VideoQueueScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal("X"), b -> onClose())
                 .bounds(rx, btnY, 20, 20).build());
 
-        rx -= 50 + 4;
+        rx -= 48 + 4;
         addRenderableWidget(Button.builder(Component.translatable("gui.cinemamod.v2.settingsbtn"),
                         b -> mc.gui.setScreen(new VideoSettingsScreen(this)))
-                .bounds(rx, btnY, 50, 20).build());
+                .bounds(rx, btnY, 48, 20).build());
 
-        rx -= 44 + 4;
+        rx -= 42 + 4;
         addRenderableWidget(Button.builder(Component.translatable("gui.cinemamod.ui.short_btn"),
                         b -> mc.gui.setScreen(new UiThemeSettingsScreen(this)))
-                .bounds(rx, btnY, 44, 20).build());
+                .bounds(rx, btnY, 42, 20).build());
 
-        rx -= 58 + 4;
+        rx -= 38 + 4;
+        addRenderableWidget(Button.builder(Component.translatable("gui.cinemamod.v2.historybtn"),
+                        b -> mc.gui.setScreen(new VideoHistoryScreen()))
+                .bounds(rx, btnY, 38, 20).build());
+
+        rx -= 52 + 4;
         addRenderableWidget(Button.builder(Component.translatable("gui.cinemamod.v2.browserbtn"),
                         b -> mc.gui.setScreen(new VideoRequestBrowser()))
-                .bounds(rx, btnY, 58, 20).build());
+                .bounds(rx, btnY, 52, 20).build());
 
-        if (UpdateChecker.isUpdateAvailable() && settings.isCheckUpdates() && rx - (panelX + 130) >= 88) {
-            rx -= 84 + 4;
+        if (UpdateChecker.isUpdateAvailable() && settings.isCheckUpdates() && rx - (panelX + 120) >= 78) {
+            rx -= 74 + 4;
             addRenderableWidget(Button.builder(
                             Component.translatable("gui.cinemamod.update.badge", UpdateChecker.getLatestVersion()),
                             b -> UpdateChecker.openReleasePage())
-                    .bounds(rx, btnY, 84, 20).build());
+                    .bounds(rx, btnY, 74, 20).build());
         }
 
-        // Now Playing section
+        // Now Playing section (tall enough for thumbnail + interactive seek bar + control buttons)
         boolean showNowPlaying = settings.isUiShowNowPlaying();
         nowPlayingY = panelY + headerH + 6;
-        nowPlayingH = showNowPlaying ? (compact ? 48 : 58) : 0;
+        nowPlayingH = showNowPlaying ? (compact ? 74 : 84) : 0;
 
-        // Footer bar height
+        if (showNowPlaying) {
+            int cardX = panelX + pad;
+            int cardW = panelW - pad * 2;
+            int thumbH = nowPlayingH - 12;
+            int thumbW = Math.round(thumbH * 16f / 9f);
+            int ctrlX = cardX + 8 + thumbW + 10;
+            int ctrlY = nowPlayingY + nowPlayingH - 21;
+            int btnH = 16;
+            int gap = 3;
+
+            int x = ctrlX;
+            seekBack30Btn = addRenderableWidget(Button.builder(Component.literal("-30s"), b -> performRelativeSeek(-30))
+                    .bounds(x, ctrlY, 32, btnH).build());
+            x += 32 + gap;
+
+            seekBack10Btn = addRenderableWidget(Button.builder(Component.literal("-10s"), b -> performRelativeSeek(-10))
+                    .bounds(x, ctrlY, 32, btnH).build());
+            x += 32 + gap;
+
+            pauseResumeBtn = addRenderableWidget(Button.builder(pauseLabel(isCurrentPaused()), b -> performTogglePause())
+                    .bounds(x, ctrlY, 46, btnH).build());
+            x += 46 + gap;
+
+            seekFwd10Btn = addRenderableWidget(Button.builder(Component.literal("+10s"), b -> performRelativeSeek(10))
+                    .bounds(x, ctrlY, 32, btnH).build());
+            x += 32 + gap;
+
+            seekFwd30Btn = addRenderableWidget(Button.builder(Component.literal("+30s"), b -> performRelativeSeek(30))
+                    .bounds(x, ctrlY, 32, btnH).build());
+            x += 32 + gap + 3;
+
+            int maxRight = cardX + cardW - 6;
+            if (x + 22 <= maxRight) {
+                replayBtn = addRenderableWidget(Button.builder(Component.literal("↺"), b -> performReplay())
+                        .tooltip(Tooltip.create(Component.translatable("gui.cinemamod.v2.replay")))
+                        .bounds(x, ctrlY, 22, btnH).build());
+                x += 22 + gap;
+            }
+            if (x + 36 <= maxRight) {
+                skipBtn = addRenderableWidget(Button.builder(Component.translatable("gui.cinemamod.v2.skip"), b -> performVoteSkip())
+                        .tooltip(Tooltip.create(Component.translatable("gui.cinemamod.v2.skip.hint")))
+                        .bounds(x, ctrlY, 36, btnH).build());
+            }
+        }
+
+        // Footer bar
         int footerH = 30;
         footerY = panelY + panelH - footerH - 4;
 
         // Queue list
-        listY = nowPlayingY + (showNowPlaying ? nowPlayingH + 16 : 12);
+        listY = nowPlayingY + (showNowPlaying ? nowPlayingH + 15 : 12);
         listH = Math.max(44, footerY - listY - 6);
-        int rowHeight = compact ? 20 : 28;
+        int rowHeight = compact ? 22 : 28;
 
         videoQueueWidget = new VideoQueueWidget(this, mc, panelX + pad, listY, panelW - pad * 2, listH, rowHeight);
         addRenderableWidget(videoQueueWidget);
@@ -151,34 +221,157 @@ public class VideoQueueScreen extends Screen {
                     shouldReloadScreen = true;
                 }
         ).bounds(fx, fy, 48, 20).build());
+
+        updatePlaybackButtonStates();
+    }
+
+    private com.cinemamod.fabric.screen.Screen activeScreen() {
+        CinemaModClient modClient = CinemaModClient.getInstance();
+        return modClient != null && modClient.getScreenManager() != null
+                ? modClient.getScreenManager().getPrimaryActiveScreen()
+                : null;
+    }
+
+    private boolean isCurrentPaused() {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        return s != null && s.isPaused();
+    }
+
+    private static Component pauseLabel(boolean paused) {
+        return Component.translatable(paused ? "gui.cinemamod.v2.resume" : "gui.cinemamod.v2.pause");
     }
 
     private static Component ccLabel(boolean enabled) {
         return Component.translatable("gui.cinemamod.v2.cc_state", enabled ? "ON" : "OFF");
     }
 
+    private void sendServerCommand(String cmd) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.player != null && mc.player.connection != null) {
+            mc.player.connection.sendCommand(cmd);
+        }
+    }
+
+    private void performTogglePause() {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        if (s == null || s.getVideo() == null) return;
+        boolean nowPaused = s.togglePaused();
+        sendServerCommand(nowPaused ? "pause" : "resume");
+        if (pauseResumeBtn != null) {
+            pauseResumeBtn.setMessage(pauseLabel(nowPaused));
+        }
+    }
+
+    private void performRelativeSeek(long deltaSec) {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        if (s == null || s.getVideo() == null || s.getVideo().getVideoInfo() == null) return;
+        if (s.getVideo().getVideoInfo().isLivestream()) return;
+        s.seekRelativeSeconds(deltaSec);
+        sendServerCommand("seek " + (deltaSec >= 0 ? "+" + deltaSec : String.valueOf(deltaSec)));
+    }
+
+    private void performAbsoluteSeek(long targetSec) {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        if (s == null || s.getVideo() == null || s.getVideo().getVideoInfo() == null) return;
+        if (s.getVideo().getVideoInfo().isLivestream()) return;
+        long dur = Math.max(0L, s.getVideo().getVideoInfo().getDurationSeconds());
+        long clamped = Math.max(0L, dur > 0 ? Math.min(targetSec, dur) : targetSec);
+        s.seekToSeconds(clamped);
+        sendServerCommand("seek " + clamped);
+    }
+
+    private void performReplay() {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        if (s == null || s.getVideo() == null) return;
+        s.setPaused(false);
+        s.seekToSeconds(0L);
+        sendServerCommand("replay");
+    }
+
+    private void performVoteSkip() {
+        sendServerCommand("voteskip");
+    }
+
+    private void updatePlaybackButtonStates() {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        Video v = s != null ? s.getVideo() : null;
+        VideoInfo info = v != null ? v.getVideoInfo() : null;
+        boolean hasVideo = info != null;
+        boolean seekable = hasVideo && !info.isLivestream() && info.getDurationSeconds() > 0;
+
+        if (pauseResumeBtn != null) {
+            pauseResumeBtn.active = hasVideo;
+            pauseResumeBtn.setMessage(pauseLabel(hasVideo && s.isPaused()));
+        }
+        if (seekBack30Btn != null) seekBack30Btn.active = seekable;
+        if (seekBack10Btn != null) seekBack10Btn.active = seekable;
+        if (seekFwd10Btn != null) seekFwd10Btn.active = seekable;
+        if (seekFwd30Btn != null) seekFwd30Btn.active = seekable;
+        if (replayBtn != null) replayBtn.active = seekable;
+        if (skipBtn != null) skipBtn.active = hasVideo;
+    }
+
+    private boolean isInSeekBar(double mx, double my) {
+        if (!seekBarVisible || seekBarW <= 0) return false;
+        return mx >= seekBarX - 4 && mx <= seekBarX + seekBarW + 4
+                && my >= seekBarY - 5 && my <= seekBarY + seekBarH + 5;
+    }
+
+    private long mouseXToSeconds(double mx) {
+        com.cinemamod.fabric.screen.Screen s = activeScreen();
+        if (s == null || s.getVideo() == null || s.getVideo().getVideoInfo() == null || seekBarW <= 0) {
+            return 0L;
+        }
+        long dur = Math.max(0L, s.getVideo().getVideoInfo().getDurationSeconds());
+        double ratio = Math.max(0.0, Math.min(1.0, (mx - seekBarX) / (double) seekBarW));
+        return Math.round(ratio * dur);
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (event.button() == 0 && isInSeekBar(event.x(), event.y())) {
+            draggingSeekBar = true;
+            dragPreviewSeconds = mouseXToSeconds(event.x());
+            return true;
+        }
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (draggingSeekBar && event.button() == 0) {
+            draggingSeekBar = false;
+            long target = mouseXToSeconds(event.x());
+            performAbsoluteSeek(target);
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
 
-        // Outer panel & accent top line
         UiTheme.drawBorderedBox(graphics, panelX, panelY, panelW, panelH, UiTheme.panelBg(), UiTheme.border());
         graphics.fill(panelX, panelY, panelX + panelW, panelY + 26, UiTheme.headerBg());
         graphics.fill(panelX, panelY, panelX + panelW, panelY + 2, UiTheme.accent());
-
-        // Footer divider
         graphics.fill(panelX + 1, footerY, panelX + panelW - 1, footerY + 1, UiTheme.subtleBorder());
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        updatePlaybackButtonStates();
+
+        if (draggingSeekBar) {
+            dragPreviewSeconds = mouseXToSeconds(mouseX);
+        }
+
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
 
         Minecraft mc = Minecraft.getInstance();
         CinemaModClient modClient = CinemaModClient.getInstance();
         int pad = 8;
 
-        // Header title + total duration
         int queueCount = videoQueueWidget != null ? videoQueueWidget.children().size() : 0;
         long totalSeconds = 0L;
         for (QueuedVideo qv : modClient.getVideoQueue().getVideos()) {
@@ -195,22 +388,20 @@ public class VideoQueueScreen extends Screen {
             graphics.text(mc.font, " • " + totalStr, panelX + pad + 4 + titleW, panelY + 9, UiTheme.textMuted(), false);
         }
 
-        // Now Playing Card
         if (nowPlayingH > 0) {
-            renderNowPlayingCard(graphics, mc, modClient, panelX + pad, nowPlayingY, panelW - pad * 2, nowPlayingH);
+            renderNowPlayingCard(graphics, mc, panelX + pad, nowPlayingY, panelW - pad * 2, nowPlayingH, mouseX, mouseY);
+        } else {
+            seekBarVisible = false;
         }
 
-        // Queue section label
         graphics.text(mc.font,
                 Component.translatable("gui.cinemamod.queue.header", queueCount),
                 panelX + pad + 2, listY - 10, UiTheme.textMuted(), false);
 
-        // Close hint on right side above list
         Component closeHint = Component.translatable("gui.cinemamod.v2.closehint");
         graphics.text(mc.font, closeHint,
                 panelX + panelW - pad - mc.font.width(closeHint), listY - 10, UiTheme.textMuted(), false);
 
-        // Empty state message
         if (videoQueueWidget != null && videoQueueWidget.children().isEmpty()) {
             graphics.centeredText(mc.font,
                     Component.translatable("gui.cinemamod.queue.empty"),
@@ -218,37 +409,57 @@ public class VideoQueueScreen extends Screen {
         }
     }
 
-    private void renderNowPlayingCard(GuiGraphicsExtractor g, Minecraft mc, CinemaModClient modClient, int x, int y, int w, int h) {
+    private void renderNowPlayingCard(GuiGraphicsExtractor g, Minecraft mc, int x, int y, int w, int h, int mouseX, int mouseY) {
         UiTheme.drawBorderedBox(g, x, y, w, h, UiTheme.cardBg(), UiTheme.subtleBorder());
         g.fill(x, y, x + 3, y + h, UiTheme.accent());
 
-        com.cinemamod.fabric.screen.Screen active = modClient.getScreenManager().getPrimaryActiveScreen();
+        com.cinemamod.fabric.screen.Screen active = activeScreen();
         Video video = active != null ? active.getVideo() : null;
         VideoInfo info = video != null ? video.getVideoInfo() : null;
 
-        if (info == null) {
-            g.text(mc.font, Component.translatable("gui.cinemamod.v2.nowplaying"), x + 10, y + 8, UiTheme.accent(), false);
-            g.text(mc.font, Component.translatable("gui.cinemamod.v2.nothingplaying"), x + 10, y + 24, UiTheme.textMuted(), false);
-            return;
-        }
-
-        int thumbH = h - 10;
+        int thumbH = h - 12;
         int thumbW = Math.round(thumbH * 16f / 9f);
         int tx = x + 8;
-        int ty = y + 5;
-        Identifier thumb = ImageUtil.getCachedTextureIfReady(info.getThumbnailUrl());
-        if (thumb != null) {
-            g.blit(thumb, tx, ty, tx + thumbW, ty + thumbH, 0f, 1f, 0f, 1f);
-        } else {
-            g.fill(tx, ty, tx + thumbW, ty + thumbH, UiTheme.progressTrack());
-        }
-
+        int ty = y + 6;
         int contentX = tx + thumbW + 10;
         int contentW = Math.max(60, w - (contentX - x) - 10);
 
-        // Badge + Title
-        Component npLabel = Component.translatable("gui.cinemamod.v2.nowplaying");
-        g.text(mc.font, npLabel, contentX, y + 6, UiTheme.accent(), false);
+        if (info == null) {
+            seekBarVisible = false;
+            UiTheme.drawBorderedBox(g, tx, ty, thumbW, thumbH, UiTheme.progressTrack(), UiTheme.subtleBorder());
+            g.text(mc.font, Component.translatable("gui.cinemamod.v2.nowplaying"), contentX, y + 10, UiTheme.accent(), false);
+            g.text(mc.font, Component.translatable("gui.cinemamod.v2.nothingplaying"), contentX, y + 26, UiTheme.textMuted(), false);
+            return;
+        }
+
+        // Thumbnail (JPEG/PNG decoded via ImageUtil)
+        Identifier thumb = ImageUtil.getThumbnailForVideo(info);
+        if (thumb != null) {
+            g.blit(thumb, tx, ty, tx + thumbW, ty + thumbH, 0f, 1f, 0f, 1f);
+            // Crisp thin border around thumbnail
+            g.fill(tx, ty, tx + thumbW, ty + 1, UiTheme.subtleBorder());
+            g.fill(tx, ty + thumbH - 1, tx + thumbW, ty + thumbH, UiTheme.subtleBorder());
+            g.fill(tx, ty, tx + 1, ty + thumbH, UiTheme.subtleBorder());
+            g.fill(tx + thumbW - 1, ty, tx + thumbW, ty + thumbH, UiTheme.subtleBorder());
+        } else {
+            UiTheme.drawBorderedBox(g, tx, ty, thumbW, thumbH, UiTheme.progressTrack(), UiTheme.subtleBorder());
+            g.centeredText(mc.font, Component.literal("..."), tx + thumbW / 2, ty + thumbH / 2 - 4, UiTheme.textMuted());
+        }
+
+        // Status badge (Now Playing / Paused) + LIVE tag
+        Component statusBadge = active.isPaused()
+                ? Component.translatable("gui.cinemamod.v2.paused_badge")
+                : Component.translatable("gui.cinemamod.v2.nowplaying");
+        int badgeColor = active.isPaused() ? 0xFFF59E0B : UiTheme.accent();
+        g.text(mc.font, statusBadge, contentX, y + 6, badgeColor, false);
+
+        if (!info.getPoster().isEmpty()) {
+            int badgeW = mc.font.width(statusBadge);
+            String by = " • " + Component.translatable("gui.cinemamod.v2.by", info.getPoster()).getString();
+            int avail = Math.max(20, contentW - badgeW - (info.isLivestream() ? 42 : 4));
+            g.text(mc.font, trimToWidth(mc, by, avail), contentX + badgeW, y + 6, UiTheme.textMuted(), false);
+        }
+
         if (info.isLivestream()) {
             Component live = Component.translatable("gui.cinemamod.v2.live");
             int lw = mc.font.width(live);
@@ -257,35 +468,57 @@ public class VideoQueueScreen extends Screen {
             g.text(mc.font, live, lx, y + 6, 0xFFFFFFFF, false);
         }
 
+        // Video Title
         String title = trimToWidth(mc, info.getTitle(), contentW);
-        g.text(mc.font, title, contentX, y + 18, UiTheme.textPrimary(), false);
+        g.text(mc.font, title, contentX, y + 19, UiTheme.textPrimary(), false);
 
-        if (!info.getPoster().isEmpty() && h >= 54) {
-            String by = Component.translatable("gui.cinemamod.v2.by", info.getPoster()).getString();
-            g.text(mc.font, trimToWidth(mc, by, contentW), contentX, y + 30, UiTheme.textMuted(), false);
-        }
-
-        // Progress bar
-        int barY = y + h - 10;
-        int barH = 4;
+        // Interactive Seek Bar (above the control buttons)
+        int barY = y + h - 36;
+        int barH = 6;
         if (!info.isLivestream() && info.getDurationSeconds() > 0) {
-            long elapsedSec = Math.max(0L, (NtpTimeSync.nowMillis() - video.getStartedAt()) / 1000L);
             long dur = info.getDurationSeconds();
-            elapsedSec = Math.min(elapsedSec, dur);
-            float progress = Math.max(0f, Math.min(1f, (float) elapsedSec / (float) dur));
+            long shownSec = draggingSeekBar ? dragPreviewSeconds : active.getElapsedSeconds();
+            shownSec = Math.max(0L, Math.min(dur, shownSec));
+            float progress = Math.max(0f, Math.min(1f, (float) shownSec / (float) dur));
 
-            String timeStr = formatTime(elapsedSec) + " / " + formatTime(dur);
+            String timeStr = formatTime(shownSec) + " / " + formatTime(dur);
             int timeW = mc.font.width(timeStr);
-            int barW = Math.max(40, contentW - timeW - 8);
+            int barW = Math.max(50, contentW - timeW - 8);
 
-            g.fill(contentX, barY, contentX + barW, barY + barH, UiTheme.progressTrack());
-            int filledW = Math.round(barW * progress);
+            seekBarX = contentX;
+            seekBarY = barY;
+            seekBarW = barW;
+            seekBarH = barH;
+            seekBarVisible = true;
+
+            boolean hovered = draggingSeekBar || isInSeekBar(mouseX, mouseY);
+            g.fill(seekBarX, seekBarY, seekBarX + seekBarW, seekBarY + seekBarH, UiTheme.progressTrack());
+
+            int filledW = Math.round(seekBarW * progress);
             if (filledW > 0) {
-                g.fill(contentX, barY, contentX + filledW, barY + barH, UiTheme.accent());
+                g.fill(seekBarX, seekBarY, seekBarX + filledW, seekBarY + seekBarH, UiTheme.accent());
             }
-            g.text(mc.font, timeStr, contentX + barW + 6, barY - 2, UiTheme.textMuted(), false);
+
+            // Draggable knob handle
+            int knobX = seekBarX + filledW;
+            int knobHalf = hovered ? 4 : 3;
+            int knobTop = seekBarY - (hovered ? 3 : 2);
+            int knobBottom = seekBarY + seekBarH + (hovered ? 3 : 2);
+            g.fill(knobX - knobHalf, knobTop, knobX + knobHalf, knobBottom, 0xFFFFFFFF);
+            g.fill(knobX - knobHalf + 1, knobTop + 1, knobX + knobHalf - 1, knobBottom - 1, UiTheme.accent());
+
+            g.text(mc.font, timeStr, seekBarX + seekBarW + 6, seekBarY - 1,
+                    draggingSeekBar ? UiTheme.textPrimary() : UiTheme.textMuted(), false);
+
+            if (hovered && !draggingSeekBar) {
+                long hoverSec = mouseXToSeconds(mouseX);
+                g.setTooltipForNextFrame(mc.font,
+                        Component.translatable("gui.cinemamod.v2.seek_tooltip", formatTime(hoverSec)),
+                        mouseX, mouseY);
+            }
         } else {
-            g.fill(contentX, barY, contentX + contentW, barY + barH, UiTheme.accentSoft());
+            seekBarVisible = false;
+            g.fill(contentX, barY, contentX + contentW, barY + 4, UiTheme.accentSoft());
         }
     }
 
@@ -309,6 +542,7 @@ public class VideoQueueScreen extends Screen {
 
     @Override
     public void onClose() {
+        draggingSeekBar = false;
         super.onClose();
         if (shouldReloadScreen) {
             CinemaModClient.getInstance().getScreenManager().reloadAll();

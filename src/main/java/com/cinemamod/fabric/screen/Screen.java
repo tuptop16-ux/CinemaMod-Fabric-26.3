@@ -35,6 +35,8 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
     private transient String loadedServiceName;
     private transient boolean browserLoaded;
     private transient boolean suspendedByRange;
+    private transient boolean paused;
+    private transient long pausedAtSeconds;
 
     public Screen(int x, int y, int z, String facing, int width, int height, boolean visible, boolean muted) {
         this();
@@ -174,6 +176,8 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
             return;
         }
         this.suspendedByRange = false;
+        this.paused = false;
+        this.pausedAtSeconds = 0L;
 
         String serviceName = video.getVideoInfo().getVideoService().getName();
         if (this.video != null && browser != null
@@ -228,11 +232,15 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
                 // Video already ended while player was away
                 this.video = null;
                 this.suspendedByRange = false;
+        this.paused = false;
+        this.pausedAtSeconds = 0L;
                 return;
             }
         }
         Video pending = this.video;
         this.suspendedByRange = false;
+        this.paused = false;
+        this.pausedAtSeconds = 0L;
         loadVideo(pending);
     }
 
@@ -253,6 +261,101 @@ public class Screen implements FriendlyByteBufSerializable<Screen> {
         if (clearVideo) {
             video = null;
             suspendedByRange = false;
+            paused = false;
+            pausedAtSeconds = 0L;
+        }
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
+
+    public long getElapsedSeconds() {
+        if (video == null || video.getVideoInfo() == null) {
+            return 0L;
+        }
+        if (video.getVideoInfo().isLivestream()) {
+            return 0L;
+        }
+        long dur = Math.max(0L, video.getVideoInfo().getDurationSeconds());
+        long raw = paused
+                ? pausedAtSeconds
+                : Math.max(0L, (NtpTimeSync.nowMillis() - video.getStartedAt()) / 1000L);
+        return dur > 0 ? Math.min(raw, dur) : raw;
+    }
+
+    public void seekToSeconds(long targetSeconds) {
+        if (video == null || video.getVideoInfo() == null || video.getVideoInfo().isLivestream()) {
+            return;
+        }
+        long dur = Math.max(0L, video.getVideoInfo().getDurationSeconds());
+        long clamped = Math.max(0L, dur > 0 ? Math.min(targetSeconds, dur) : targetSeconds);
+        video.setStartedAt(NtpTimeSync.nowMillis() - clamped * 1000L);
+        if (paused) {
+            pausedAtSeconds = clamped;
+        }
+        if (browser != null) {
+            CefFrame mainFrame = browser.getMainFrame();
+            if (mainFrame != null) {
+                String seekJs = video.getVideoInfo().getVideoService() != null
+                        ? video.getVideoInfo().getVideoService().getSeekJs()
+                        : null;
+                StringBuilder sb = new StringBuilder("(function(){try{");
+                if (seekJs != null && !seekJs.isBlank() && seekJs.contains("%d")) {
+                    sb.append(String.format(Locale.US, seekJs, clamped));
+                }
+                sb.append("if(typeof player!=='undefined'&&player&&typeof player.seekTo==='function'){player.seekTo(")
+                        .append(clamped).append(",true);}");
+                sb.append("document.querySelectorAll('video,audio').forEach(function(m){try{m.currentTime=")
+                        .append(clamped).append(";}catch(e){}});");
+                sb.append("}catch(e){}})();");
+                mainFrame.executeJavaScript(sb.toString(), browser.getURL(), 0);
+            }
+        }
+    }
+
+    public void seekRelativeSeconds(long deltaSeconds) {
+        seekToSeconds(getElapsedSeconds() + deltaSeconds);
+    }
+
+    public boolean togglePaused() {
+        setPaused(!paused);
+        return paused;
+    }
+
+    public void setPaused(boolean shouldPause) {
+        if (video == null || video.getVideoInfo() == null) {
+            return;
+        }
+        if (shouldPause) {
+            pausedAtSeconds = getElapsedSeconds();
+            paused = true;
+            if (browser != null) {
+                CefFrame mainFrame = browser.getMainFrame();
+                if (mainFrame != null) {
+                    String js = "(function(){try{"
+                            + "if(typeof player!=='undefined'&&player&&typeof player.pauseVideo==='function'){player.pauseVideo();}"
+                            + "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});"
+                            + "}catch(e){}})();";
+                    mainFrame.executeJavaScript(js, browser.getURL(), 0);
+                }
+            }
+        } else {
+            long resumeSec = pausedAtSeconds;
+            paused = false;
+            if (!video.getVideoInfo().isLivestream()) {
+                video.setStartedAt(NtpTimeSync.nowMillis() - resumeSec * 1000L);
+            }
+            if (browser != null) {
+                CefFrame mainFrame = browser.getMainFrame();
+                if (mainFrame != null) {
+                    String js = "(function(){try{"
+                            + "if(typeof player!=='undefined'&&player&&typeof player.playVideo==='function'){player.playVideo();}"
+                            + "document.querySelectorAll('video,audio').forEach(function(m){try{m.play();}catch(e){}});"
+                            + "}catch(e){}})();";
+                    mainFrame.executeJavaScript(js, browser.getURL(), 0);
+                }
+            }
         }
     }
 
