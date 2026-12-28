@@ -1,26 +1,18 @@
 package com.cinemamod.fabric.gui.widget;
 
-import com.cinemamod.fabric.CinemaMod;
+import com.cinemamod.fabric.gui.UiTheme;
+import com.cinemamod.fabric.gui.modern.ModernIcons;
 import com.cinemamod.fabric.util.NetworkUtil;
 import com.cinemamod.fabric.video.list.VideoListEntry;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.ObjectSelectionList;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.NotNull;
 
 public abstract class VideoListWidgetEntry extends ObjectSelectionList.Entry<VideoListWidgetEntry> implements Comparable<VideoListWidgetEntry> {
-
-    private static final Identifier PLAY_TEXTURE = Identifier.fromNamespaceAndPath(CinemaMod.MODID, "textures/gui/play.png");
-    private static final Identifier PLAY_SELECTED_TEXTURE = Identifier.fromNamespaceAndPath(CinemaMod.MODID, "textures/gui/play_selected.png");
-    private static final Identifier TRASH_TEXTURE = Identifier.fromNamespaceAndPath(CinemaMod.MODID, "textures/gui/trash.png");
-    private static final Identifier TRASH_SELECTED_TEXTURE = Identifier.fromNamespaceAndPath(CinemaMod.MODID, "textures/gui/trash_selected.png");
-
-    private static final int ROW_BG = 0x99262626;
-    private static final int WHITE = 0xFFFFFFFF;
-    private static final int GRAY = 0xFFBBBBBB;
 
     private final VideoListWidget parent;
     private final VideoListEntry video;
@@ -44,34 +36,58 @@ public abstract class VideoListWidgetEntry extends ObjectSelectionList.Entry<Vid
     }
 
     @Override
-    public void extractContent(GuiGraphicsExtractor graphics, int mouseX, int mouseY, boolean hovered, float partialTick) {
+    public void extractContent(GuiGraphicsExtractor g, int mouseX, int mouseY, boolean hovered, float partialTick) {
+        Font font = client.font;
         int x = getContentX();
         int y = getContentY();
         int entryWidth = getContentWidth();
         int entryHeight = getContentHeight();
+        int cardH = Math.max(18, entryHeight - 3);
+        int r = Math.min(UiTheme.cornerRadius(), 6);
 
-        int i = x + 4;
-        int iconY = y + Math.max(0, (entryHeight - 12) / 2);
-        int textY = y + Math.max(0, (entryHeight - 8) / 2);
+        int bg = hovered ? UiTheme.rowHoverBg() : UiTheme.rowBg();
+        int border = hovered ? UiTheme.withAlpha(UiTheme.accentRgb(), 0.55f) : UiTheme.subtleBorder();
+        UiTheme.drawRoundedBox(g, x, y, entryWidth, cardH, r, bg, border);
 
-        graphics.fill(x, y, x + entryWidth, y + entryHeight, ROW_BG);
-        graphics.text(client.font, video.getVideoInfo().getTitleShort(), i, textY, WHITE, false);
-        graphics.text(client.font, String.valueOf(video.getTimesRequested()), x + entryWidth - 52, textY, GRAY, false);
+        int maxTitleW = Math.max(40, entryWidth - 92);
+        String title = UiTheme.trim(font, video.getVideoInfo().getTitle(), maxTitleW);
+        UiTheme.drawText(g, font, title, x + 8, y + UiTheme.textOffsetY(cardH), UiTheme.textPrimary());
 
-        renderRequestButton(graphics, mouseX, mouseY, x + entryWidth - 32, iconY);
-        renderTrashButton(graphics, mouseX, mouseY, x + entryWidth - 16, iconY);
+        // Requested count pill
+        String countStr = "x" + video.getTimesRequested();
+        int pillW = Math.max(22, UiTheme.width(font, countStr) + 10);
+        int pillX = x + entryWidth - 44 - pillW;
+        int pillY = y + (cardH - 14) / 2;
+        UiTheme.drawPill(g, pillX, pillY, pillW, 14, UiTheme.progressTrack(), 0x00000000);
+        UiTheme.drawCenteredText(g, font, countStr, pillX + pillW / 2, pillY + UiTheme.textOffsetY(14), UiTheme.textMuted());
+
+        // Vector Play & Trash action buttons
+        int btnSize = 16;
+        int by = y + (cardH - btnSize) / 2;
+        renderRequestButton(g, mouseX, mouseY, x + entryWidth - 38, by, btnSize);
+        renderTrashButton(g, mouseX, mouseY, x + entryWidth - 20, by, btnSize);
+
+        if (mouseX >= x + 8 && mouseX <= pillX - 4 && mouseY >= y && mouseY <= y + cardH) {
+            g.setTooltipForNextFrame(font, UiTheme.styled(video.getVideoInfo().getTitle()), mouseX, mouseY);
+        }
     }
 
-    private void renderRequestButton(GuiGraphicsExtractor graphics, int mouseX, int mouseY, int btnX, int btnY) {
-        requestButtonSelected = mouseX >= btnX && mouseX <= btnX + 12 && mouseY >= btnY && mouseY <= btnY + 12;
-        Identifier tex = requestButtonSelected ? PLAY_SELECTED_TEXTURE : PLAY_TEXTURE;
-        graphics.blit(tex, btnX, btnY, btnX + 12, btnY + 12, 0.0f, 1.0f, 0.0f, 1.0f);
+    private void renderRequestButton(GuiGraphicsExtractor g, int mouseX, int mouseY, int btnX, int btnY, int size) {
+        requestButtonSelected = mouseX >= btnX && mouseX <= btnX + size && mouseY >= btnY && mouseY <= btnY + size;
+        if (requestButtonSelected) {
+            UiTheme.drawRoundedRect(g, btnX, btnY, size, size, 4, UiTheme.accentSoft());
+        }
+        ModernIcons.draw(g, ModernIcons.Icon.PLAY, btnX + 4, btnY + 4, 8,
+                requestButtonSelected ? UiTheme.accentStrong() : UiTheme.textPrimary());
     }
 
-    private void renderTrashButton(GuiGraphicsExtractor graphics, int mouseX, int mouseY, int btnX, int btnY) {
-        trashButtonSelected = mouseX >= btnX && mouseX <= btnX + 12 && mouseY >= btnY && mouseY <= btnY + 12;
-        Identifier tex = trashButtonSelected ? TRASH_SELECTED_TEXTURE : TRASH_TEXTURE;
-        graphics.blit(tex, btnX, btnY, btnX + 12, btnY + 12, 0.0f, 1.0f, 0.0f, 1.0f);
+    private void renderTrashButton(GuiGraphicsExtractor g, int mouseX, int mouseY, int btnX, int btnY, int size) {
+        trashButtonSelected = mouseX >= btnX && mouseX <= btnX + size && mouseY >= btnY && mouseY <= btnY + size;
+        if (trashButtonSelected) {
+            UiTheme.drawRoundedRect(g, btnX, btnY, size, size, 4, UiTheme.withAlpha(0xEF4444, 0.22f));
+        }
+        ModernIcons.draw(g, ModernIcons.Icon.TRASH, btnX + 3, btnY + 3, 10,
+                trashButtonSelected ? UiTheme.dangerColor() : UiTheme.textMuted());
     }
 
     @Override

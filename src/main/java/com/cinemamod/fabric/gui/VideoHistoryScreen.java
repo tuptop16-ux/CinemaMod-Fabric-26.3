@@ -1,30 +1,37 @@
 package com.cinemamod.fabric.gui;
 
 import com.cinemamod.fabric.CinemaModClient;
+import com.cinemamod.fabric.gui.modern.ModernButton;
+import com.cinemamod.fabric.gui.modern.ModernIcons;
+import com.cinemamod.fabric.gui.modern.ModernTextField;
 import com.cinemamod.fabric.gui.widget.VideoHistoryListWidget;
 import com.cinemamod.fabric.gui.widget.VideoListWidget;
 import com.cinemamod.fabric.video.list.VideoList;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 
 import java.util.Locale;
 
+/**
+ * Modern glassmorphism Video History screen replacing legacy vanilla social_interactions panel.
+ */
 public class VideoHistoryScreen extends Screen {
 
-    private static final Identifier PANEL_BACKGROUND = Identifier.withDefaultNamespace("social_interactions/background");
-    private static final Component SEARCH_TEXT = Component.translatable("gui.socialInteractions.search_hint")
-            .withStyle(ChatFormatting.ITALIC, ChatFormatting.GRAY);
-
-    private EditBox searchBox;
+    private ModernTextField searchBox;
     private VideoListWidget videoListWidget;
     private String currentSearch = "";
+
+    private int panelX;
+    private int panelY;
+    private int panelW;
+    private int panelH;
+    private int headerH = 30;
+    private int listY;
+    private int listH;
 
     public VideoHistoryScreen() {
         super(Component.translatable("gui.cinemamod.history.title"));
@@ -33,49 +40,65 @@ public class VideoHistoryScreen extends Screen {
     @Override
     protected void init() {
         Minecraft mc = Minecraft.getInstance();
+        panelW = Math.min(440, this.width - 20);
+        panelH = Math.min(312, this.height - 16);
+        panelX = (this.width - panelW) / 2;
+        panelY = (this.height - panelH) / 2;
+
+        int pad = 12;
+
+        // Close button
+        addRenderableWidget(new ModernButton(panelX + panelW - pad - 22, panelY + 5, 22, 20, Component.empty(), b -> onClose())
+                .variant(ModernButton.Variant.GHOST)
+                .icon(ModernIcons.Icon.CLOSE, 8));
+
+        // Search input box
         String prev = searchBox != null ? searchBox.getValue() : "";
-        searchBox = new EditBox(mc.font, panelLeft() + 28, 78, 196, 16, SEARCH_TEXT);
-        searchBox.setMaxLength(32);
-        searchBox.setBordered(false);
-        searchBox.setVisible(true);
-        searchBox.setTextColor(0xFFFFFFFF);
+        int searchY = panelY + headerH + 8;
+        searchBox = new ModernTextField(mc.font, panelX + pad, searchY, panelW - pad * 2, 22,
+                Component.translatable("gui.cinemamod.history.search_hint"), ModernIcons.Icon.SEARCH);
+        searchBox.setMaxLength(64);
         searchBox.setValue(prev);
         searchBox.setResponder(this::onSearchChange);
         addRenderableWidget(searchBox);
 
+        // Scrollable video history list
+        listY = searchY + 28;
+        listH = Math.max(48, panelY + panelH - listY - 10);
         VideoList videoList = CinemaModClient.getInstance().getVideoListManager().getHistory();
-        int listHeight = Math.max(48, this.panelBodyRows() * 16 - 16);
-        videoListWidget = new VideoHistoryListWidget(videoList, mc, panelLeft() + 9, 98, 224, listHeight, 19);
+        videoListWidget = new VideoHistoryListWidget(videoList, mc, panelX + pad, listY, panelW - pad * 2, listH, 28);
+        if (!currentSearch.isEmpty()) {
+            videoListWidget.setSearch(currentSearch);
+        }
         addRenderableWidget(videoListWidget);
-    }
-
-    private int panelBodyHeight() {
-        return Math.max(52, this.height - 128 - 16);
-    }
-
-    private int panelBodyRows() {
-        return this.panelBodyHeight() / 16;
-    }
-
-    private int panelLeft() {
-        return (this.width - 238) / 2;
     }
 
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
-        int panelX = panelLeft() + 3;
-        int panelH = this.panelBodyRows() * 16 + 16;
-        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, PANEL_BACKGROUND, panelX, 64, 236, panelH);
+        UiTheme.drawGlassPanel(graphics, panelX, panelY, panelW, panelH);
+        UiTheme.drawHeaderStrip(graphics, panelX, panelY, panelW, headerH);
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        Minecraft mc = Minecraft.getInstance();
-        graphics.centeredText(mc.font, this.title, this.width / 2, 54, 0xFFFFFFFF);
-        if (!searchBox.isFocused() && searchBox.getValue().isEmpty()) {
-            graphics.text(mc.font, SEARCH_TEXT, searchBox.getX(), searchBox.getY(), 0xFFFFFFFF, false);
+        Font font = Minecraft.getInstance().font;
+
+        UiTheme.drawRoundedRect(graphics, panelX + 12, panelY + 11, 7, 7, 3, UiTheme.accent());
+        UiTheme.drawBoldText(graphics, font, this.title, panelX + 24, panelY + UiTheme.textOffsetY(headerH), UiTheme.textPrimary());
+
+        int count = videoListWidget != null ? videoListWidget.children().size() : 0;
+        String countStr = count + "";
+        int pillW = Math.max(20, UiTheme.width(font, countStr) + 12);
+        int pillX = panelX + 24 + UiTheme.widthBold(font, this.title.getString()) + 8;
+        UiTheme.drawPill(graphics, pillX, panelY + 8, pillW, 14, UiTheme.accentSoft(), UiTheme.withAlpha(UiTheme.accentRgb(), 0.35f));
+        UiTheme.drawCenteredText(graphics, font, countStr, pillX + pillW / 2, panelY + 8 + UiTheme.textOffsetY(14), UiTheme.accentStrong());
+
+        if (videoListWidget != null && videoListWidget.children().isEmpty()) {
+            UiTheme.drawCenteredText(graphics, font,
+                    Component.translatable("gui.cinemamod.history.empty"),
+                    panelX + panelW / 2, listY + listH / 2 - 4, UiTheme.textMuted());
         }
     }
 
@@ -91,7 +114,7 @@ public class VideoHistoryScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        if (!searchBox.isFocused() && Minecraft.getInstance().options.keyInventory.matches(event)) {
+        if ((searchBox == null || !searchBox.isFocused()) && Minecraft.getInstance().options.keyInventory.matches(event)) {
             onClose();
             return true;
         }

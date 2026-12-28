@@ -1,5 +1,6 @@
 package com.cinemamod.fabric.gui.widget;
 
+import com.cinemamod.fabric.gui.UiTheme;
 import com.cinemamod.fabric.video.list.VideoList;
 import com.cinemamod.fabric.video.list.VideoListEntry;
 import net.minecraft.client.Minecraft;
@@ -32,13 +33,20 @@ public abstract class VideoListWidget extends ObjectSelectionList<VideoListWidge
     }
 
     @Override
+    protected void extractScrollbar(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
+        int maxScroll = this.maxScrollAmount();
+        if (maxScroll <= 0) return;
+        UiTheme.drawSleekScrollbar(graphics, this.scrollBarX(), this.getY() + 2, this.getHeight() - 4, this.scrollAmount(), maxScroll);
+    }
+
+    @Override
     public int getRowWidth() {
         return Math.max(100, this.getWidth() - 12);
     }
 
     @Override
     protected int scrollBarX() {
-        return this.getX() + this.getWidth() - 6;
+        return this.getX() + this.getWidth() - 5;
     }
 
     public void update() {

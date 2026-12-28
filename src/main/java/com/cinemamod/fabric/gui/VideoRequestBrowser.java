@@ -3,14 +3,15 @@ package com.cinemamod.fabric.gui;
 import com.cinemamod.fabric.CinemaModClient;
 import com.cinemamod.fabric.cef.CefBrowserCinema;
 import com.cinemamod.fabric.cef.CefUtil;
+import com.cinemamod.fabric.gui.modern.ModernButton;
+import com.cinemamod.fabric.gui.modern.ModernIcons;
+import com.cinemamod.fabric.gui.modern.ModernTextField;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
@@ -22,9 +23,9 @@ public class VideoRequestBrowser extends Screen {
 
     protected static KeyMapping keyBinding;
     private static CefBrowserCinema browser;
-    private static final int BROWSER_OFFSET = 40;
+    private static final int BROWSER_OFFSET = 44;
 
-    private EditBox urlField;
+    private ModernTextField urlField;
 
     public VideoRequestBrowser() {
         super(Component.translatable("gui.cinemamod.browser.title"));
@@ -50,28 +51,38 @@ public class VideoRequestBrowser extends Screen {
             browser = CefUtil.createBrowser("https://www.youtube.com", vx(width), vy(height));
         }
 
+        int barY = BROWSER_OFFSET - 28;
+        int barH = 22;
+
         if (browser == null) {
+            addRenderableWidget(new ModernButton(width - BROWSER_OFFSET - 22, barY, 22, barH, Component.empty(), b -> onClose())
+                    .variant(ModernButton.Variant.GHOST)
+                    .icon(ModernIcons.Icon.CLOSE, 8));
             return;
         }
 
-        addRenderableWidget(Button.builder(Component.literal("<"), b -> browser.goBack())
-                .bounds(BROWSER_OFFSET, BROWSER_OFFSET - 22, 20, 20)
-                .build());
+        addRenderableWidget(new ModernButton(BROWSER_OFFSET, barY, 22, barH, Component.empty(), b -> browser.goBack())
+                .variant(ModernButton.Variant.SURFACE)
+                .icon(ModernIcons.Icon.CHEVRON_LEFT, 9));
 
-        addRenderableWidget(Button.builder(Component.literal(">"), b -> browser.goForward())
-                .bounds(BROWSER_OFFSET + 22, BROWSER_OFFSET - 22, 20, 20)
-                .build());
+        addRenderableWidget(new ModernButton(BROWSER_OFFSET + 26, barY, 22, barH, Component.empty(), b -> browser.goForward())
+                .variant(ModernButton.Variant.SURFACE)
+                .icon(ModernIcons.Icon.CHEVRON_RIGHT, 9));
 
-        addRenderableWidget(Button.builder(Component.translatable("gui.cinemamod.browser.request"), b -> requestCurrentUrl(mc))
-                .bounds(width - BROWSER_OFFSET - 22 - 74, BROWSER_OFFSET - 22, 72, 20)
-                .build());
+        int reqW = Math.max(66, UiTheme.width(mc.font, Component.translatable("gui.cinemamod.browser.request")) + 24);
+        addRenderableWidget(new ModernButton(width - BROWSER_OFFSET - 26 - reqW, barY, reqW, barH,
+                Component.translatable("gui.cinemamod.browser.request"), b -> requestCurrentUrl(mc))
+                .variant(ModernButton.Variant.ACCENT)
+                .icon(ModernIcons.Icon.PLUS, 8)
+                .bold(true));
 
-        addRenderableWidget(Button.builder(Component.literal("X"), b -> onClose())
-                .bounds(width - BROWSER_OFFSET - 20, BROWSER_OFFSET - 22, 20, 20)
-                .build());
+        addRenderableWidget(new ModernButton(width - BROWSER_OFFSET - 22, barY, 22, barH, Component.empty(), b -> onClose())
+                .variant(ModernButton.Variant.GHOST)
+                .icon(ModernIcons.Icon.CLOSE, 8));
 
-        int fieldWidth = Math.max(60, width - BROWSER_OFFSET * 2 - 144);
-        urlField = new EditBox(mc.font, BROWSER_OFFSET + 44, BROWSER_OFFSET - 22, fieldWidth, 20, Component.literal("URL"));
+        int fieldX = BROWSER_OFFSET + 52;
+        int fieldW = Math.max(80, width - BROWSER_OFFSET * 2 - 52 - reqW - 32);
+        urlField = new ModernTextField(mc.font, fieldX, barY, fieldW, barH, Component.literal("URL"), ModernIcons.Icon.SEARCH);
         urlField.setMaxLength(65535);
         urlField.setValue(browser.getURL());
         addRenderableWidget(urlField);
@@ -90,6 +101,16 @@ public class VideoRequestBrowser extends Screen {
     }
 
     @Override
+    public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        super.extractBackground(g, mouseX, mouseY, partialTick);
+        int topX = BROWSER_OFFSET - 6;
+        int topY = BROWSER_OFFSET - 34;
+        int topW = width - (BROWSER_OFFSET - 6) * 2;
+        int topH = height - topY - (BROWSER_OFFSET - 8);
+        UiTheme.drawGlassPanel(g, topX, topY, topW, topH);
+    }
+
+    @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         if (browser != null && urlField != null && !urlField.isFocused()) {
             String currentUrl = browser.getURL();
@@ -102,9 +123,9 @@ public class VideoRequestBrowser extends Screen {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
 
         if (browser == null) {
-            graphics.centeredText(Minecraft.getInstance().font,
-                    Component.translatable("gui.cinemamod.browser.unavailable"),
-                    this.width / 2, this.height / 2, 0xFFFF7777);
+            UiTheme.drawCenteredBoldText(graphics, Minecraft.getInstance().font,
+                    Component.translatable("gui.cinemamod.browser.unavailable").getString(),
+                    this.width / 2, this.height / 2 - 4, UiTheme.dangerColor());
             return;
         }
 
@@ -112,7 +133,8 @@ public class VideoRequestBrowser extends Screen {
         if (texId != null) {
             graphics.blit(texId, BROWSER_OFFSET, BROWSER_OFFSET, width - BROWSER_OFFSET, height - BROWSER_OFFSET, 0.0f, 1.0f, 0.0f, 1.0f);
         } else {
-            graphics.fill(BROWSER_OFFSET, BROWSER_OFFSET, width - BROWSER_OFFSET, height - BROWSER_OFFSET, 0xFF101014);
+            UiTheme.drawRoundedBox(graphics, BROWSER_OFFSET, BROWSER_OFFSET,
+                    width - BROWSER_OFFSET * 2, height - BROWSER_OFFSET * 2, 4, 0xFF101014, UiTheme.subtleBorder());
         }
     }
 

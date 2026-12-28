@@ -20,7 +20,13 @@ public class VideoSettings {
             "de-DE", "es-ES", "fr-FR", "pt-BR", "ru-RU"
     };
     public static final String[] UI_THEMES = {
-            "teto", "neo", "emerald", "violet", "amber", "midnight", "custom"
+            "teto", "obsidian", "neo", "peach", "emerald", "violet", "sakura", "light", "custom"
+    };
+    public static final String[] UI_FONT_STYLES = {
+            "modern", "bold", "large", "vanilla"
+    };
+    public static final String[] UI_TEXT_MODES = {
+            "auto", "custom"
     };
 
     public static Path getSettingsPath() {
@@ -48,13 +54,21 @@ public class VideoSettings {
     private String browserLanguage;
     private int maxAudioDistance;
 
-    // Customizable UI theme settings
+    // Customizable UI theme & layout settings
     private String uiTheme;
     private int uiAccentColor;
     private int uiPanelBgColor;
     private float uiPanelAlpha;
     private boolean uiShowNowPlaying;
     private boolean uiCompactMode;
+    private String uiFontStyle;
+    private int uiCornerRadius;
+    private String uiTextMode;
+    private int uiTextColor;
+    private float uiScaleWidth;
+    private boolean uiAccentBar;
+    private int uiOffsetX;
+    private int uiOffsetY;
     private boolean checkUpdates;
 
     public VideoSettings() {
@@ -74,11 +88,19 @@ public class VideoSettings {
         maxAudioDistance = 64;
 
         uiTheme = "teto";
-        uiAccentColor = 0xD62845;
-        uiPanelBgColor = 0x16141A;
+        uiAccentColor = 0xE63956;
+        uiPanelBgColor = 0x15131B;
         uiPanelAlpha = 0.90f;
         uiShowNowPlaying = true;
         uiCompactMode = false;
+        uiFontStyle = "modern";
+        uiCornerRadius = 8;
+        uiTextMode = "auto";
+        uiTextColor = 0xF5F6FA;
+        uiScaleWidth = 1.0f;
+        uiAccentBar = true;
+        uiOffsetX = 0;
+        uiOffsetY = 0;
         checkUpdates = true;
     }
 
@@ -269,41 +291,61 @@ public class VideoSettings {
         this.uiTheme = theme != null ? theme.toLowerCase() : "teto";
     }
 
+    public static int presetAccentColor(String preset) {
+        return switch (preset == null ? "teto" : preset.toLowerCase()) {
+            case "teto" -> 0xE63956;
+            case "obsidian" -> 0xE2E8F0;
+            case "neo" -> 0x3B82F6;
+            case "peach" -> 0xD95F28;
+            case "emerald" -> 0x10B981;
+            case "violet" -> 0x9B5DE5;
+            case "sakura" -> 0xEC6B9E;
+            case "light" -> 0x2563EB;
+            default -> 0xE63956;
+        };
+    }
+
+    public static int presetBgColor(String preset) {
+        return switch (preset == null ? "teto" : preset.toLowerCase()) {
+            case "teto" -> 0x15131B;
+            case "obsidian" -> 0x0C0E13;
+            case "neo" -> 0x0F172A;
+            case "peach" -> 0xF5C68C;
+            case "emerald" -> 0x0E1A16;
+            case "violet" -> 0x161124;
+            case "sakura" -> 0xFFF0F5;
+            case "light" -> 0xF1F5F9;
+            default -> 0x15131B;
+        };
+    }
+
+    public static float presetAlpha(String preset) {
+        return switch (preset == null ? "teto" : preset.toLowerCase()) {
+            case "obsidian" -> 0.92f;
+            case "peach" -> 0.86f;
+            case "sakura" -> 0.88f;
+            case "light" -> 0.92f;
+            default -> 0.90f;
+        };
+    }
+
     public void applyUiThemePreset(String preset) {
         String key = preset == null ? "teto" : preset.toLowerCase();
-        this.uiTheme = key;
-        switch (key) {
-            case "teto" -> {
-                this.uiAccentColor = 0xD62845;
-                this.uiPanelBgColor = 0x16141A;
-                this.uiPanelAlpha = 0.90f;
+        boolean known = false;
+        for (String t : UI_THEMES) {
+            if (t.equals(key) && !t.equals("custom")) {
+                known = true;
+                break;
             }
-            case "neo" -> {
-                this.uiAccentColor = 0x3B82F6;
-                this.uiPanelBgColor = 0x111622;
-                this.uiPanelAlpha = 0.90f;
-            }
-            case "emerald" -> {
-                this.uiAccentColor = 0x10B981;
-                this.uiPanelBgColor = 0x101A17;
-                this.uiPanelAlpha = 0.90f;
-            }
-            case "violet" -> {
-                this.uiAccentColor = 0x9333EA;
-                this.uiPanelBgColor = 0x181222;
-                this.uiPanelAlpha = 0.90f;
-            }
-            case "amber" -> {
-                this.uiAccentColor = 0xF59E0B;
-                this.uiPanelBgColor = 0x1A1610;
-                this.uiPanelAlpha = 0.90f;
-            }
-            case "midnight" -> {
-                this.uiAccentColor = 0xCBD5E1;
-                this.uiPanelBgColor = 0x0D0F14;
-                this.uiPanelAlpha = 0.92f;
-            }
-            default -> this.uiTheme = "custom";
+        }
+        if (known) {
+            this.uiTheme = key;
+            this.uiAccentColor = presetAccentColor(key);
+            this.uiPanelBgColor = presetBgColor(key);
+            this.uiPanelAlpha = presetAlpha(key);
+            this.uiTextMode = "auto";
+        } else {
+            this.uiTheme = "custom";
         }
     }
 
@@ -316,7 +358,6 @@ public class VideoSettings {
                 break;
             }
         }
-        // Cycle through non-custom presets; custom is selected automatically when sliders change
         int nextIdx = (idx + 1) % (UI_THEMES.length - 1);
         applyUiThemePreset(UI_THEMES[nextIdx]);
     }
@@ -346,7 +387,7 @@ public class VideoSettings {
             this.uiPanelAlpha = 0.90f;
             return;
         }
-        this.uiPanelAlpha = Math.max(0.40f, Math.min(1.0f, alpha));
+        this.uiPanelAlpha = Math.max(0.25f, Math.min(1.0f, alpha));
     }
 
     public boolean isUiShowNowPlaying() {
@@ -363,6 +404,97 @@ public class VideoSettings {
 
     public void setUiCompactMode(boolean uiCompactMode) {
         this.uiCompactMode = uiCompactMode;
+    }
+
+    public String getUiFontStyle() {
+        if (uiFontStyle == null) return "modern";
+        for (String f : UI_FONT_STYLES) {
+            if (f.equalsIgnoreCase(uiFontStyle)) return f;
+        }
+        return "modern";
+    }
+
+    public void setUiFontStyle(String style) {
+        if (style != null) {
+            for (String f : UI_FONT_STYLES) {
+                if (f.equalsIgnoreCase(style.trim())) {
+                    this.uiFontStyle = f;
+                    return;
+                }
+            }
+        }
+        this.uiFontStyle = "modern";
+    }
+
+    public void setNextUiFontStyle() {
+        String cur = getUiFontStyle();
+        for (int i = 0; i < UI_FONT_STYLES.length; i++) {
+            if (UI_FONT_STYLES[i].equalsIgnoreCase(cur)) {
+                uiFontStyle = UI_FONT_STYLES[(i + 1) % UI_FONT_STYLES.length];
+                return;
+            }
+        }
+        uiFontStyle = UI_FONT_STYLES[0];
+    }
+
+    public int getUiCornerRadius() {
+        return Math.max(0, Math.min(12, uiCornerRadius));
+    }
+
+    public void setUiCornerRadius(int radius) {
+        this.uiCornerRadius = Math.max(0, Math.min(12, radius));
+    }
+
+    public String getUiTextMode() {
+        return "custom".equalsIgnoreCase(uiTextMode) ? "custom" : "auto";
+    }
+
+    public void setUiTextMode(String mode) {
+        this.uiTextMode = "custom".equalsIgnoreCase(mode) ? "custom" : "auto";
+    }
+
+    public int getUiTextColor() {
+        return uiTextColor & 0xFFFFFF;
+    }
+
+    public void setUiTextColor(int rgb) {
+        this.uiTextColor = rgb & 0xFFFFFF;
+    }
+
+    public float getUiScaleWidth() {
+        return Math.max(0.85f, Math.min(1.15f, uiScaleWidth));
+    }
+
+    public void setUiScaleWidth(float scale) {
+        if (Float.isNaN(scale)) {
+            this.uiScaleWidth = 1.0f;
+            return;
+        }
+        this.uiScaleWidth = Math.max(0.85f, Math.min(1.15f, scale));
+    }
+
+    public boolean isUiAccentBar() {
+        return uiAccentBar;
+    }
+
+    public void setUiAccentBar(boolean uiAccentBar) {
+        this.uiAccentBar = uiAccentBar;
+    }
+
+    public int getUiOffsetX() {
+        return uiOffsetX;
+    }
+
+    public void setUiOffsetX(int uiOffsetX) {
+        this.uiOffsetX = uiOffsetX;
+    }
+
+    public int getUiOffsetY() {
+        return uiOffsetY;
+    }
+
+    public void setUiOffsetY(int uiOffsetY) {
+        this.uiOffsetY = uiOffsetY;
     }
 
     public boolean isCheckUpdates() {
@@ -413,6 +545,14 @@ public class VideoSettings {
         properties.setProperty("ui-panel-alpha", String.valueOf(uiPanelAlpha));
         properties.setProperty("ui-show-now-playing", String.valueOf(uiShowNowPlaying));
         properties.setProperty("ui-compact-mode", String.valueOf(uiCompactMode));
+        properties.setProperty("ui-font-style", getUiFontStyle());
+        properties.setProperty("ui-corner-radius", String.valueOf(getUiCornerRadius()));
+        properties.setProperty("ui-text-mode", getUiTextMode());
+        properties.setProperty("ui-text-color", String.format("%06X", getUiTextColor()));
+        properties.setProperty("ui-scale-width", String.valueOf(getUiScaleWidth()));
+        properties.setProperty("ui-accent-bar", String.valueOf(uiAccentBar));
+        properties.setProperty("ui-offset-x", String.valueOf(uiOffsetX));
+        properties.setProperty("ui-offset-y", String.valueOf(uiOffsetY));
         properties.setProperty("check-updates", String.valueOf(checkUpdates));
 
         try (FileOutputStream output = new FileOutputStream(file)) {
@@ -448,14 +588,22 @@ public class VideoSettings {
             setBrowserLanguage(properties.getProperty("browser-language", "ko-KR"));
             setMaxAudioDistance(Integer.parseInt(properties.getProperty("max-audio-distance", "64")));
             setUiTheme(properties.getProperty("ui-theme", "teto"));
-            setUiAccentColor(parseHexColor(properties.getProperty("ui-accent-color", "D62845"), 0xD62845));
-            setUiPanelBgColor(parseHexColor(properties.getProperty("ui-panel-bg-color", "16141A"), 0x16141A));
+            setUiAccentColor(parseHexColor(properties.getProperty("ui-accent-color", "E63956"), 0xE63956));
+            setUiPanelBgColor(parseHexColor(properties.getProperty("ui-panel-bg-color", "15131B"), 0x15131B));
             setUiPanelAlpha(Float.parseFloat(properties.getProperty("ui-panel-alpha", "0.90")));
             uiShowNowPlaying = Boolean.parseBoolean(properties.getProperty("ui-show-now-playing", "true"));
             uiCompactMode = Boolean.parseBoolean(properties.getProperty("ui-compact-mode", "false"));
+            setUiFontStyle(properties.getProperty("ui-font-style", "modern"));
+            setUiCornerRadius(Integer.parseInt(properties.getProperty("ui-corner-radius", "8")));
+            setUiTextMode(properties.getProperty("ui-text-mode", "auto"));
+            setUiTextColor(parseHexColor(properties.getProperty("ui-text-color", "F5F6FA"), 0xF5F6FA));
+            setUiScaleWidth(Float.parseFloat(properties.getProperty("ui-scale-width", "1.0")));
+            uiAccentBar = Boolean.parseBoolean(properties.getProperty("ui-accent-bar", "true"));
+            uiOffsetX = Integer.parseInt(properties.getProperty("ui-offset-x", "0"));
+            uiOffsetY = Integer.parseInt(properties.getProperty("ui-offset-y", "0"));
             checkUpdates = Boolean.parseBoolean(properties.getProperty("check-updates", "true"));
         } catch (Exception e) {
-            file.delete();
+            CinemaMod.LOGGER.warning("Failed to parse some video settings, keeping defaults: " + e.getMessage());
             save();
         }
     }

@@ -2,28 +2,27 @@ package com.cinemamod.fabric.gui;
 
 import com.cinemamod.fabric.CinemaModClient;
 import com.cinemamod.fabric.VideoSettings;
+import com.cinemamod.fabric.gui.modern.ModernButton;
+import com.cinemamod.fabric.gui.modern.ModernIcons;
+import com.cinemamod.fabric.gui.modern.ModernSlider;
+import com.cinemamod.fabric.gui.modern.ModernToggle;
 import com.cinemamod.fabric.util.UpdateChecker;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractSliderButton;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Unified 2-column CinemaMod Settings Screen combining:
- * - Audio, Ambient Light & 9:16 Sidebar Blur
- * - Range/Chunk auto-stop distance
- * - Subtitles (CC), Resolution, Refresh Rate, Browser Language
- * - Hardware Acceleration (restart), AdGuard DNS (restart), Update Check
- * - Customizable UI Theme & Color editor link
+ * Modern glassmorphism 2-column CinemaMod Settings Screen.
+ * Zero vanilla stone widgets — all controls use Pretendard font and adaptive theme colors.
  */
 public class VideoSettingsScreen extends Screen {
 
-    private static final int ROW_STEP = 24;
+    private static final int ROW_H = 22;
+    private static final int ROW_GAP = 5;
 
     @Nullable
     private final Screen parent;
@@ -32,7 +31,9 @@ public class VideoSettingsScreen extends Screen {
     private int panelY;
     private int panelW;
     private int panelH;
+    private int headerH = 30;
     private boolean shouldReloadScreen;
+    private ModernSlider volumeSlider;
 
     public VideoSettingsScreen() {
         this(null);
@@ -49,9 +50,8 @@ public class VideoSettingsScreen extends Screen {
         CinemaModClient modClient = CinemaModClient.getInstance();
         VideoSettings settings = modClient.getVideoSettings();
 
-        panelW = Math.min(440, this.width - 20);
-        int rows = 9;
-        panelH = Math.min(34 + rows * ROW_STEP + 10, this.height - 16);
+        panelW = Math.min(460, this.width - 20);
+        panelH = Math.min(312, this.height - 14);
         panelX = (this.width - panelW) / 2;
         panelY = (this.height - panelH) / 2;
 
@@ -61,218 +61,191 @@ public class VideoSettingsScreen extends Screen {
         int halfW = (fullW - gap) / 2;
         int leftX = panelX + pad;
         int rightX = leftX + halfW + gap;
-        int y = panelY + 32;
+        int y = panelY + headerH + 8;
+
+        // Header close + optional update badge
+        addRenderableWidget(new ModernButton(panelX + panelW - pad - 22, panelY + 5, 22, 20, Component.empty(), b -> onClose())
+                .variant(ModernButton.Variant.GHOST)
+                .icon(ModernIcons.Icon.CLOSE, 8));
+
+        if (UpdateChecker.isUpdateAvailable() && settings.isCheckUpdates()) {
+            Component upd = Component.translatable("gui.cinemamod.update.badge", UpdateChecker.getLatestVersion());
+            int uw = UiTheme.width(mc.font, upd) + 14;
+            addRenderableWidget(new ModernButton(panelX + panelW - pad - 26 - uw, panelY + 5, uw, 20, upd,
+                    b -> UpdateChecker.openReleasePage())
+                    .variant(ModernButton.Variant.ACCENT));
+        }
 
         // Row 1: Cinema Volume slider (full width)
-        addRenderableWidget(new CinemaVolumeSlider(leftX, y, fullW, 20));
-        y += ROW_STEP;
-
-        // Row 2: Ambient Light | Vertical Video Sidebar Blur
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.settings.ambient_enabled", settings.isAmbientEnabled()),
-                btn -> {
-                    settings.setAmbientEnabled(!settings.isAmbientEnabled());
-                    btn.setMessage(toggleLabel("gui.cinemamod.settings.ambient_enabled", settings.isAmbientEnabled()));
+        volumeSlider = addRenderableWidget(new ModernSlider(
+                leftX, y, fullW, 26,
+                Component.translatable("gui.cinemamod.settings.volume_label"),
+                settings.getVolume(),
+                v -> Math.round(v * 100f) + "%",
+                v -> {
+                    float vol = (float) v;
+                    settings.setVolume(vol);
+                    if (volumeSlider != null) {
+                        volumeSlider.icon(vol <= 0.005f ? ModernIcons.Icon.MUTE : ModernIcons.Icon.VOLUME);
+                    }
+                    if (modClient.getScreenManager() != null) {
+                        modClient.getScreenManager().applyVolumeToAll();
+                    }
                 }
-        ).bounds(leftX, y, halfW, 20).build());
+        ).icon(settings.getVolume() <= 0.005f ? ModernIcons.Icon.MUTE : ModernIcons.Icon.VOLUME)
+                .onRelease(settings::saveAsync));
+        y += 32;
 
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.settings.ambient_sidebars", settings.isAmbientSidebars()),
-                btn -> {
-                    settings.setAmbientSidebars(!settings.isAmbientSidebars());
-                    btn.setMessage(toggleLabel("gui.cinemamod.settings.ambient_sidebars", settings.isAmbientSidebars()));
-                }
-        ).bounds(rightX, y, halfW, 20).build());
-        y += ROW_STEP;
+        // Row 2: Ambient Light | Vertical Sidebar Blur
+        addRenderableWidget(new ModernToggle(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.ambient_enabled"),
+                settings.isAmbientEnabled(),
+                settings::setAmbientEnabled));
+
+        addRenderableWidget(new ModernToggle(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.ambient_sidebars"),
+                settings.isAmbientSidebars(),
+                settings::setAmbientSidebars));
+        y += ROW_H + ROW_GAP;
 
         // Row 3: Ambient Intensity | Ambient Spread sliders
-        addRenderableWidget(new AbstractSliderButton(
-                leftX, y, halfW, 20,
-                ambientIntensityLabel(settings.getAmbientIntensity()),
-                settings.getAmbientIntensity()
-        ) {
-            @Override
-            protected void updateMessage() {
-                setMessage(ambientIntensityLabel((float) this.value));
-            }
-
-            @Override
-            protected void applyValue() {
-                settings.setAmbientIntensity((float) this.value);
-            }
-        });
+        addRenderableWidget(new ModernSlider(
+                leftX, y, halfW, 26,
+                Component.translatable("gui.cinemamod.settings.ambient_intensity_label"),
+                settings.getAmbientIntensity(),
+                v -> Math.round(v * 100f) + "%",
+                v -> settings.setAmbientIntensity((float) v)
+        ).onRelease(settings::saveAsync));
 
         double spreadNorm = Math.max(0.0, Math.min(1.0, (settings.getAmbientSpread() - 0.15f) / 0.85f));
-        addRenderableWidget(new AbstractSliderButton(
-                rightX, y, halfW, 20,
-                ambientSpreadLabel(settings.getAmbientSpread()),
-                spreadNorm
-        ) {
-            @Override
-            protected void updateMessage() {
-                setMessage(ambientSpreadLabel(sliderToSpread(this.value)));
-            }
-
-            @Override
-            protected void applyValue() {
-                settings.setAmbientSpread(sliderToSpread(this.value));
-            }
-        });
-        y += ROW_STEP;
+        addRenderableWidget(new ModernSlider(
+                rightX, y, halfW, 26,
+                Component.translatable("gui.cinemamod.settings.ambient_spread_label"),
+                spreadNorm,
+                v -> Math.round(sliderToSpread(v) * 100f) + "%",
+                v -> settings.setAmbientSpread(sliderToSpread(v))
+        ).onRelease(settings::saveAsync));
+        y += 32;
 
         // Row 4: Subtitles (CC) | Mute Alt-Tab
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.v2.cc", settings.isSubtitlesEnabled()),
-                btn -> {
-                    boolean next = !settings.isSubtitlesEnabled();
-                    settings.setSubtitlesEnabled(next);
-                    modClient.getScreenManager().applySubtitlesToAll(next);
-                    btn.setMessage(toggleLabel("gui.cinemamod.v2.cc", next));
-                }
-        ).bounds(leftX, y, halfW, 20).build());
+        addRenderableWidget(new ModernToggle(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.v2.cc"),
+                settings.isSubtitlesEnabled(),
+                val -> {
+                    settings.setSubtitlesEnabled(val);
+                    modClient.getScreenManager().applySubtitlesToAll(val);
+                }));
 
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.settings.mute_alt_tab", settings.isMuteWhenAltTabbed()),
-                btn -> {
-                    settings.setMuteWhenAltTabbed(!settings.isMuteWhenAltTabbed());
-                    btn.setMessage(toggleLabel("gui.cinemamod.settings.mute_alt_tab", settings.isMuteWhenAltTabbed()));
-                }
-        ).bounds(rightX, y, halfW, 20).build());
-        y += ROW_STEP;
+        addRenderableWidget(new ModernToggle(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.mute_alt_tab"),
+                settings.isMuteWhenAltTabbed(),
+                settings::setMuteWhenAltTabbed));
+        y += ROW_H + ROW_GAP;
 
-        // Row 5: Hide Crosshair | Audio Range Auto-Stop Distance
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.settings.hide_crosshair", settings.isHideCrosshair()),
-                btn -> {
-                    settings.setHideCrosshair(!settings.isHideCrosshair());
-                    btn.setMessage(toggleLabel("gui.cinemamod.settings.hide_crosshair", settings.isHideCrosshair()));
-                }
-        ).bounds(leftX, y, halfW, 20).build());
+        // Row 5: Hide Crosshair | Auto-stop distance
+        addRenderableWidget(new ModernToggle(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.hide_crosshair"),
+                settings.isHideCrosshair(),
+                settings::setHideCrosshair));
 
-        addRenderableWidget(Button.builder(
-                audioDistanceLabel(settings.getMaxAudioDistance()),
+        addRenderableWidget(new ModernButton(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.audio_distance_label"),
                 btn -> {
                     settings.setNextMaxAudioDistance();
-                    btn.setMessage(audioDistanceLabel(settings.getMaxAudioDistance()));
-                }
-        ).tooltip(Tooltip.create(Component.translatable("gui.cinemamod.settings.audio_distance.hint")))
-                .bounds(rightX, y, halfW, 20).build());
-        y += ROW_STEP;
+                    btn.setBadgeText(audioDistanceBadge(settings.getMaxAudioDistance()));
+                })
+                .badge(audioDistanceBadge(settings.getMaxAudioDistance()))
+                .tooltip(Component.translatable("gui.cinemamod.settings.audio_distance.hint")));
+        y += ROW_H + ROW_GAP;
 
         // Row 6: Resolution | Refresh Rate
-        addRenderableWidget(Button.builder(
-                Component.translatable("gui.cinemamod.settings.resolution", settings.getBrowserResolution()),
+        addRenderableWidget(new ModernButton(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.resolution_label"),
                 btn -> {
                     settings.setNextBrowserResolution();
-                    btn.setMessage(Component.translatable("gui.cinemamod.settings.resolution", settings.getBrowserResolution()));
+                    btn.setBadgeText(settings.getBrowserResolution() + "p");
                     shouldReloadScreen = true;
-                }
-        ).bounds(leftX, y, halfW, 20).build());
+                })
+                .badge(settings.getBrowserResolution() + "p"));
 
-        addRenderableWidget(Button.builder(
-                Component.translatable("gui.cinemamod.settings.refresh_rate", settings.getBrowserRefreshRate()),
+        addRenderableWidget(new ModernButton(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.refresh_rate_label"),
                 btn -> {
                     settings.setNextBrowserRefreshRate();
-                    btn.setMessage(Component.translatable("gui.cinemamod.settings.refresh_rate", settings.getBrowserRefreshRate()));
+                    btn.setBadgeText(settings.getBrowserRefreshRate() + "fps");
                     shouldReloadScreen = true;
-                }
-        ).bounds(rightX, y, halfW, 20).build());
-        y += ROW_STEP;
+                })
+                .badge(settings.getBrowserRefreshRate() + "fps"));
+        y += ROW_H + ROW_GAP;
 
-        // Row 7: Hardware Acceleration (restart) | AdGuard DNS (restart)
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.v2.settings.hwaccel", settings.isHardwareAcceleration()),
-                btn -> {
-                    settings.setHardwareAcceleration(!settings.isHardwareAcceleration());
-                    btn.setMessage(toggleLabel("gui.cinemamod.v2.settings.hwaccel", settings.isHardwareAcceleration()));
-                }
-        ).tooltip(Tooltip.create(Component.translatable("gui.cinemamod.v2.settings.hwaccel.hint")))
-                .bounds(leftX, y, halfW, 20).build());
+        // Row 7: Hardware Acceleration | AdGuard DNS
+        addRenderableWidget(new ModernToggle(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.v2.settings.hwaccel"),
+                settings.isHardwareAcceleration(),
+                settings::setHardwareAcceleration)
+                .tooltip(Component.translatable("gui.cinemamod.v2.settings.hwaccel.hint")));
 
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.v2.settings.adguard", settings.isAdguardDns()),
-                btn -> {
-                    settings.setAdguardDns(!settings.isAdguardDns());
-                    btn.setMessage(toggleLabel("gui.cinemamod.v2.settings.adguard", settings.isAdguardDns()));
-                }
-        ).tooltip(Tooltip.create(Component.translatable("gui.cinemamod.v2.settings.adguard.hint")))
-                .bounds(rightX, y, halfW, 20).build());
-        y += ROW_STEP;
+        addRenderableWidget(new ModernToggle(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.v2.settings.adguard"),
+                settings.isAdguardDns(),
+                settings::setAdguardDns)
+                .tooltip(Component.translatable("gui.cinemamod.v2.settings.adguard.hint")));
+        y += ROW_H + ROW_GAP;
 
-        // Row 8: Browser Language | Update Check Toggle
-        addRenderableWidget(Button.builder(
-                Component.translatable("gui.cinemamod.v2.settings.browserlang_val", settings.getBrowserLanguage()),
+        // Row 8: Browser Language | Update Check
+        addRenderableWidget(new ModernButton(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.v2.settings.browserlang_label"),
                 btn -> {
                     settings.setNextBrowserLanguage();
-                    btn.setMessage(Component.translatable("gui.cinemamod.v2.settings.browserlang_val", settings.getBrowserLanguage()));
-                }
-        ).tooltip(Tooltip.create(Component.translatable("gui.cinemamod.v2.settings.browserlang.hint")))
-                .bounds(leftX, y, halfW, 20).build());
+                    btn.setBadgeText(settings.getBrowserLanguage());
+                })
+                .badge(settings.getBrowserLanguage())
+                .tooltip(Component.translatable("gui.cinemamod.v2.settings.browserlang.hint")));
 
-        addRenderableWidget(Button.builder(
-                toggleLabel("gui.cinemamod.settings.check_updates", settings.isCheckUpdates()),
-                btn -> {
-                    settings.setCheckUpdates(!settings.isCheckUpdates());
-                    btn.setMessage(toggleLabel("gui.cinemamod.settings.check_updates", settings.isCheckUpdates()));
-                }
-        ).bounds(rightX, y, halfW, 20).build());
-        y += ROW_STEP;
+        addRenderableWidget(new ModernToggle(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.check_updates"),
+                settings.isCheckUpdates(),
+                settings::setCheckUpdates));
+        y += ROW_H + ROW_GAP + 4;
 
-        // Row 9: UI Theme & Colors Editor | Done
-        addRenderableWidget(Button.builder(
+        // Bottom row: Customize UI | Done
+        addRenderableWidget(new ModernButton(leftX, y, halfW, 24,
                 Component.translatable("gui.cinemamod.ui.open_editor"),
-                btn -> mc.gui.setScreen(new UiThemeSettingsScreen(this))
-        ).bounds(leftX, y, halfW, 20).build());
+                btn -> mc.gui.setScreen(new UiThemeSettingsScreen(this)))
+                .variant(ModernButton.Variant.SURFACE)
+                .icon(ModernIcons.Icon.PALETTE, 9));
 
-        addRenderableWidget(Button.builder(
+        addRenderableWidget(new ModernButton(rightX, y, halfW, 24,
                 Component.translatable("gui.cinemamod.close"),
-                btn -> onClose()
-        ).bounds(rightX, y, halfW, 20).build());
-
-        // Optional update button in header if a new release is detected
-        if (UpdateChecker.isUpdateAvailable() && settings.isCheckUpdates()) {
-            addRenderableWidget(Button.builder(
-                    Component.translatable("gui.cinemamod.update.badge", UpdateChecker.getLatestVersion()),
-                    btn -> UpdateChecker.openReleasePage()
-            ).bounds(panelX + panelW - pad - 94, panelY + 4, 94, 18).build());
-        }
+                btn -> onClose())
+                .variant(ModernButton.Variant.ACCENT)
+                .bold(true));
     }
 
-    private static Component toggleLabel(String key, boolean enabled) {
-        return Component.literal(Component.translatable(key).getString() + ": " + (enabled ? "ON" : "OFF"));
-    }
-
-    private static Component audioDistanceLabel(int dist) {
+    private static String audioDistanceBadge(int dist) {
         if (dist <= 0) {
-            return Component.translatable("gui.cinemamod.settings.audio_distance_chunk");
+            return Component.translatable("gui.cinemamod.settings.audio_distance_chunk_short").getString();
         }
-        return Component.translatable("gui.cinemamod.settings.audio_distance", dist);
+        return dist + "m";
     }
 
     private static float sliderToSpread(double sliderValue) {
         return 0.15f + (float) Math.max(0.0, Math.min(1.0, sliderValue)) * 0.85f;
     }
 
-    private static Component ambientIntensityLabel(float intensity) {
-        return Component.translatable("gui.cinemamod.settings.ambient_intensity", Math.round(intensity * 100f));
-    }
-
-    private static Component ambientSpreadLabel(float spread) {
-        return Component.translatable("gui.cinemamod.settings.ambient_spread", Math.round(spread * 100f));
-    }
-
     @Override
     public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractBackground(graphics, mouseX, mouseY, partialTick);
-        UiTheme.drawBorderedBox(graphics, panelX, panelY, panelW, panelH, UiTheme.panelBg(), UiTheme.border());
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + 26, UiTheme.headerBg());
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + 2, UiTheme.accent());
+        UiTheme.drawGlassPanel(graphics, panelX, panelY, panelW, panelH);
+        UiTheme.drawHeaderStrip(graphics, panelX, panelY, panelW, headerH);
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-        graphics.text(Minecraft.getInstance().font, this.title, panelX + 12, panelY + 9, UiTheme.textPrimary(), false);
+        Font font = Minecraft.getInstance().font;
+        UiTheme.drawRoundedRect(graphics, panelX + 12, panelY + 11, 7, 7, 3, UiTheme.accent());
+        UiTheme.drawBoldText(graphics, font, this.title, panelX + 24, panelY + UiTheme.textOffsetY(headerH), UiTheme.textPrimary());
     }
 
     @Override
