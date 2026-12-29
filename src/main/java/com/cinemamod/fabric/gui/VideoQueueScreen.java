@@ -20,6 +20,8 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -54,6 +56,7 @@ public class VideoQueueScreen extends Screen {
 
     // Header dragging
     private boolean draggingPanel;
+    private boolean awaitingInitialRelease;
     private double dragStartMouseX;
     private double dragStartMouseY;
     private int dragStartOffsetX;
@@ -76,6 +79,7 @@ public class VideoQueueScreen extends Screen {
     private ModernButton seekFwd30Btn;
     private ModernButton replayBtn;
     private ModernButton skipBtn;
+    private ModernButton updateBtn;
     private ModernSlider volumeSlider;
 
     public VideoQueueScreen() {
@@ -84,6 +88,9 @@ public class VideoQueueScreen extends Screen {
 
     @Override
     protected void init() {
+        awaitingInitialRelease = isQueueKeyPhysicallyDown();
+        drainQueueKeyClicks();
+
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
         CinemaModClient modClient = CinemaModClient.getInstance();
@@ -91,9 +98,11 @@ public class VideoQueueScreen extends Screen {
         boolean compact = settings.isUiCompactMode();
         float widthScale = settings.getUiScaleWidth();
 
+        int maxAvailW = Math.max(120, this.width - 12);
+        int maxAvailH = Math.max(120, this.height - 12);
         int baseW = Math.round((compact ? 470 : 580) * widthScale);
-        panelW = Math.max(360, Math.min(baseW, this.width - 16));
-        panelH = Math.max(220, Math.min(compact ? 302 : 362, this.height - 16));
+        panelW = Math.min(maxAvailW, Math.max(Math.min(360, maxAvailW), Math.min(baseW, this.width - 16)));
+        panelH = Math.min(maxAvailH, Math.max(Math.min(220, maxAvailH), Math.min(compact ? 302 : 362, this.height - 16)));
 
         int maxOffX = Math.max(0, (this.width - panelW) / 2 - 4);
         int maxOffY = Math.max(0, (this.height - panelH) / 2 - 4);
@@ -137,7 +146,7 @@ public class VideoQueueScreen extends Screen {
         rx -= histW + 4;
         addRenderableWidget(new ModernButton(rx, btnY, histW, btnH,
                 Component.translatable("gui.cinemamod.v2.historybtn"),
-                b -> mc.gui.setScreen(new VideoHistoryScreen()))
+                b -> mc.gui.setScreen(new VideoHistoryScreen(this)))
                 .variant(ModernButton.Variant.GHOST)
                 .icon(ModernIcons.Icon.HISTORY, 9));
 
@@ -146,16 +155,17 @@ public class VideoQueueScreen extends Screen {
         rx -= brW + 4;
         addRenderableWidget(new ModernButton(rx, btnY, brW, btnH,
                 Component.translatable("gui.cinemamod.v2.browserbtn"),
-                b -> mc.gui.setScreen(new VideoRequestBrowser()))
+                b -> mc.gui.setScreen(new VideoRequestBrowser(this)))
                 .variant(ModernButton.Variant.SURFACE)
                 .icon(ModernIcons.Icon.BROWSER, 9));
 
-        // Optional update badge
+        // Optional update badge (supports one-click auto-update when available)
+        updateBtn = null;
         if (UpdateChecker.isUpdateAvailable() && settings.isCheckUpdates() && rx - (panelX + 120) >= 82) {
-            Component upd = Component.translatable("gui.cinemamod.update.badge", UpdateChecker.getLatestVersion());
-            int uw = UiTheme.width(font, upd) + 14;
+            Component upd = updateButtonLabel();
+            int uw = Math.min(rx - (panelX + 120), Math.max(76, UiTheme.width(font, upd) + 14));
             rx -= uw + 4;
-            addRenderableWidget(new ModernButton(rx, btnY, uw, btnH, upd, b -> UpdateChecker.openReleasePage())
+            updateBtn = addRenderableWidget(new ModernButton(rx, btnY, uw, btnH, upd, b -> onUpdateButtonClicked())
                     .variant(ModernButton.Variant.ACCENT));
         }
 
@@ -325,6 +335,29 @@ public class VideoQueueScreen extends Screen {
         return Component.translatable(paused ? "gui.cinemamod.v2.resume" : "gui.cinemamod.v2.pause");
     }
 
+    private static Component updateButtonLabel() {
+        return switch (UpdateChecker.getAutoUpdateStatus()) {
+            case DOWNLOADING -> Component.translatable("gui.cinemamod.update.downloading",
+                    Math.round(UpdateChecker.getDownloadProgress() * 100f));
+            case VERIFYING -> Component.translatable("gui.cinemamod.update.verifying");
+            case STAGED_READY -> Component.translatable("gui.cinemamod.update.restart_apply");
+            case FAILED -> Component.translatable("gui.cinemamod.update.failed_short");
+            default -> Component.translatable("gui.cinemamod.update.badge", UpdateChecker.getLatestVersion());
+        };
+    }
+
+    private static void onUpdateButtonClicked() {
+        if (UpdateChecker.canAutoUpdate()) {
+            switch (UpdateChecker.getAutoUpdateStatus()) {
+                case STAGED_READY -> UpdateChecker.requestExitAndApplyUpdate();
+                case IDLE, FAILED -> UpdateChecker.startAutoUpdate();
+                default -> { }
+            }
+        } else {
+            UpdateChecker.openReleasePage();
+        }
+    }
+
     private static Component ccLabel(boolean enabled) {
         return Component.translatable("gui.cinemamod.v2.cc_state", enabled ? "ON" : "OFF");
     }
@@ -410,6 +443,7 @@ public class VideoQueueScreen extends Screen {
         if (seekFwd30Btn != null) { seekFwd30Btn.visible = hasVideo; seekFwd30Btn.active = seekable; }
         if (replayBtn != null) { replayBtn.visible = hasVideo; replayBtn.active = seekable; }
         if (skipBtn != null) { skipBtn.visible = hasVideo; skipBtn.active = hasVideo; }
+        if (updateBtn != null) { updateBtn.setMessage(updateButtonLabel()); }
     }
 
     private boolean isInSeekBar(double mx, double my) {
@@ -435,13 +469,13 @@ public class VideoQueueScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0 && isInSeekBar(event.x(), event.y()) && isCurrentVideoOwned()) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && isInSeekBar(event.x(), event.y()) && isCurrentVideoOwned()) {
             draggingSeekBar = true;
             dragPreviewSeconds = mouseXToSeconds(event.x());
             return true;
         }
         boolean handled = super.mouseClicked(event, doubleClick);
-        if (!handled && event.button() == 0 && isInHeaderDragZone(event.x(), event.y())) {
+        if (!handled && event.button() == InputConstants.MOUSE_BUTTON_LEFT && isInHeaderDragZone(event.x(), event.y())) {
             VideoSettings settings = CinemaModClient.getInstance().getVideoSettings();
             draggingPanel = true;
             dragStartMouseX = event.x();
@@ -455,15 +489,33 @@ public class VideoQueueScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (draggingPanel && event.button() == 0) {
+        if (draggingPanel && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             VideoSettings settings = CinemaModClient.getInstance().getVideoSettings();
             int maxOffX = Math.max(0, (this.width - panelW) / 2 - 4);
             int maxOffY = Math.max(0, (this.height - panelH) / 2 - 4);
             int nextX = Math.max(-maxOffX, Math.min(maxOffX, dragStartOffsetX + (int) Math.round(event.x() - dragStartMouseX)));
             int nextY = Math.max(-maxOffY, Math.min(maxOffY, dragStartOffsetY + (int) Math.round(event.y() - dragStartMouseY)));
+            int targetPanelX = (this.width - panelW) / 2 + nextX;
+            int targetPanelY = (this.height - panelH) / 2 + nextY;
+            int dx = targetPanelX - panelX;
+            int dy = targetPanelY - panelY;
             settings.setUiOffsetX(nextX);
             settings.setUiOffsetY(nextY);
-            rebuildWidgets();
+            if (dx != 0 || dy != 0) {
+                panelX = targetPanelX;
+                panelY = targetPanelY;
+                nowPlayingY += dy;
+                listY += dy;
+                footerY += dy;
+                seekBarX += dx;
+                seekBarY += dy;
+                for (GuiEventListener child : this.children()) {
+                    if (child instanceof AbstractWidget widget) {
+                        widget.setX(widget.getX() + dx);
+                        widget.setY(widget.getY() + dy);
+                    }
+                }
+            }
             return true;
         }
         return super.mouseDragged(event, dragX, dragY);
@@ -471,13 +523,13 @@ public class VideoQueueScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (draggingSeekBar && event.button() == 0) {
+        if (draggingSeekBar && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             draggingSeekBar = false;
             long target = mouseXToSeconds(event.x());
             performAbsoluteSeek(target);
             return true;
         }
-        if (draggingPanel && event.button() == 0) {
+        if (draggingPanel && event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             draggingPanel = false;
             CinemaModClient.getInstance().getVideoSettings().saveAsync();
             return true;
@@ -688,9 +740,19 @@ public class VideoQueueScreen extends Screen {
     }
 
     @Override
+    public void tick() {
+        super.tick();
+        if (awaitingInitialRelease && !isQueueKeyPhysicallyDown()) {
+            awaitingInitialRelease = false;
+        }
+        drainQueueKeyClicks();
+    }
+
+    @Override
     public void onClose() {
         draggingSeekBar = false;
         draggingPanel = false;
+        drainQueueKeyClicks();
         super.onClose();
         if (shouldReloadScreen) {
             CinemaModClient.getInstance().getScreenManager().reloadAll();
@@ -699,12 +761,58 @@ public class VideoQueueScreen extends Screen {
     }
 
     @Override
+    public void removed() {
+        draggingSeekBar = false;
+        draggingPanel = false;
+        super.removed();
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        if (matchesQueueKey(event)) {
+            if (!awaitingInitialRelease) {
+                drainQueueKeyClicks();
+                onClose();
+            }
+            return true;
+        }
+        return super.keyPressed(event);
+    }
+
+    @Override
     public boolean keyReleased(KeyEvent event) {
-        if (keyBinding != null && keyBinding.matches(event)) {
-            onClose();
+        if (matchesQueueKey(event)) {
+            awaitingInitialRelease = false;
             return true;
         }
         return super.keyReleased(event);
+    }
+
+    public static KeyMapping getKeyBinding() {
+        return keyBinding;
+    }
+
+    static boolean matchesQueueKey(KeyEvent event) {
+        return keyBinding != null && keyBinding.matches(event);
+    }
+
+    static boolean isQueueKeyPhysicallyDown() {
+        if (keyBinding == null) {
+            return false;
+        }
+        InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(keyBinding);
+        if (bound != null && bound.getType() == InputConstants.Type.KEYBOARD && bound.getValue() > 0) {
+            return InputConstants.isKeyDown(bound.getValue());
+        }
+        return keyBinding.isDown();
+    }
+
+    static void drainQueueKeyClicks() {
+        if (keyBinding != null) {
+            while (keyBinding.consumeClick()) {
+                // drain queued presses so closing never immediately reopens
+            }
+        }
     }
 
     public static void registerKeyInput() {
@@ -716,11 +824,21 @@ public class VideoQueueScreen extends Screen {
         ));
 
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
-            if (!CinemaModClient.getInstance().getScreenManager().hasActiveScreen()) {
+            if (keyBinding == null) {
                 return;
             }
-            if (keyBinding.consumeClick()) {
-                client.gui.setScreen(new VideoQueueScreen());
+            boolean clicked = false;
+            while (keyBinding.consumeClick()) {
+                clicked = true;
+            }
+            if (!clicked || client.gui.screen() != null) {
+                return;
+            }
+            CinemaModClient modClient = CinemaModClient.getInstance();
+            if (modClient != null && modClient.isCinemaServerActive()) {
+                CinemaUiManager.openQueue(null);
+            } else if (client.player != null) {
+                client.player.sendOverlayMessage(Component.translatable("gui.cinemamod.queue.server_inactive"));
             }
         });
     }

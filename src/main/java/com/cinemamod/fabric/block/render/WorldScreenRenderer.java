@@ -14,12 +14,17 @@ import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 public final class WorldScreenRenderer {
 
     private static final double MAX_DISTANCE_SQ = 256.0 * 256.0;
+    private static final double PREVIEW_WIDTH = 3.0;
+    private static final double PREVIEW_HEIGHT = 2.0;
+    private static final double PREVIEW_BOUNDING_RADIUS = 0.5 * Math.hypot(PREVIEW_WIDTH, PREVIEW_HEIGHT);
 
     private WorldScreenRenderer() {}
 
@@ -34,6 +39,7 @@ public final class WorldScreenRenderer {
         }
 
         Vec3 camPos = cameraState.pos;
+        Vector3f camForward = computeCameraForward(cameraState);
         PoseStack poseStack = context.poseStack();
         SubmitNodeCollector collector = context.submitNodeCollector();
         if (poseStack == null || collector == null) {
@@ -46,7 +52,15 @@ public final class WorldScreenRenderer {
                 if (!screen.isVisible()) {
                     continue;
                 }
-                if (distSq(screen.getX() + 0.5, screen.getY() + 0.5, screen.getZ() + 0.5, camPos) > MAX_DISTANCE_SQ) {
+                double cx = screen.getCenterX();
+                double cy = screen.getCenterY();
+                double cz = screen.getCenterZ();
+                if (distSq(cx, cy, cz, camPos) > MAX_DISTANCE_SQ) {
+                    continue;
+                }
+                double radius = 0.5 * Math.hypot(screen.getWidth(), screen.getHeight());
+                if (isBehindCamera(camPos, camForward, cx, cy, cz, radius)) {
+                    // Skip GPU texture upload & quad submission while behind camera; audio/browser stay active
                     continue;
                 }
                 renderScreen(screen, camPos, poseStack, collector);
@@ -56,12 +70,62 @@ public final class WorldScreenRenderer {
         PreviewScreenManager previewManager = modClient.getPreviewScreenManager();
         if (previewManager != null) {
             for (PreviewScreen ps : previewManager.getPreviewScreens()) {
-                if (distSq(ps.getX() + 0.5, ps.getY() + 0.5, ps.getZ() + 0.5, camPos) > MAX_DISTANCE_SQ) {
+                double cx = getPreviewCenterX(ps);
+                double cy = ps.getY() + 1.0 - PREVIEW_HEIGHT * 0.5;
+                double cz = getPreviewCenterZ(ps);
+                if (distSq(cx, cy, cz, camPos) > MAX_DISTANCE_SQ) {
+                    continue;
+                }
+                if (isBehindCamera(camPos, camForward, cx, cy, cz, PREVIEW_BOUNDING_RADIUS)) {
                     continue;
                 }
                 renderPreviewScreen(ps, camPos, poseStack, collector);
             }
         }
+    }
+
+    @Nullable
+    private static Vector3f computeCameraForward(CameraRenderState cameraState) {
+        if (cameraState.orientation == null) {
+            return null;
+        }
+        return new Vector3f(0.0f, 0.0f, -1.0f).rotate(cameraState.orientation);
+    }
+
+    private static boolean isBehindCamera(
+            Vec3 camPos,
+            @Nullable Vector3f camForward,
+            double centerX,
+            double centerY,
+            double centerZ,
+            double boundingRadius
+    ) {
+        if (camForward == null) {
+            return false;
+        }
+        double dx = centerX - camPos.x();
+        double dy = centerY - camPos.y();
+        double dz = centerZ - camPos.z();
+        double dot = dx * camForward.x() + dy * camForward.y() + dz * camForward.z();
+        return dot < -boundingRadius;
+    }
+
+    private static double getPreviewCenterX(PreviewScreen ps) {
+        String f = ps.getFacing() != null ? ps.getFacing() : "SOUTH";
+        return switch (f) {
+            case "NORTH" -> ps.getX() + 1.0 - PREVIEW_WIDTH * 0.5;
+            case "WEST", "EAST" -> ps.getX() + 0.5;
+            default -> ps.getX() + PREVIEW_WIDTH * 0.5;
+        };
+    }
+
+    private static double getPreviewCenterZ(PreviewScreen ps) {
+        String f = ps.getFacing() != null ? ps.getFacing() : "SOUTH";
+        return switch (f) {
+            case "WEST" -> ps.getZ() + PREVIEW_WIDTH * 0.5;
+            case "EAST" -> ps.getZ() + 1.0 - PREVIEW_WIDTH * 0.5;
+            default -> ps.getZ() + 0.5;
+        };
     }
 
     private static double distSq(double x, double y, double z, Vec3 camPos) {

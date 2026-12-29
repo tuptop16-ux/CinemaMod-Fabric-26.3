@@ -3,6 +3,7 @@ build/
 out/
 dist/
 run/
+logs/
 *.jar
 *.class
 *.dll

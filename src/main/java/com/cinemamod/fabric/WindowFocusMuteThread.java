@@ -1,11 +1,11 @@
 package com.cinemamod.fabric;
 
-import com.cinemamod.fabric.screen.Screen;
-import net.minecraft.client.Minecraft;
-
+/**
+ * Legacy focus-mute polling thread kept as a no-op stub for binary compatibility.
+ * Window focus transitions are now tracked tick-synchronously in CinemaModClient
+ * via ClientTickEvents.START_CLIENT_TICK -> ScreenManager.onWindowFocusChanged(boolean).
+ */
 public class WindowFocusMuteThread extends Thread {
-
-    private boolean previousState = true;
 
     public WindowFocusMuteThread() {
         setDaemon(true);
@@ -14,35 +14,7 @@ public class WindowFocusMuteThread extends Thread {
 
     @Override
     public void run() {
-        while (true) {
-            try {
-                Minecraft client = Minecraft.getInstance();
-                CinemaModClient modClient = CinemaModClient.getInstance();
-                if (client != null && modClient != null && modClient.getVideoSettings() != null) {
-                    if (modClient.getVideoSettings().isMuteWhenAltTabbed()) {
-                        boolean active = client.isWindowActive();
-                        if (active != previousState) {
-                            previousState = active;
-                            if (modClient.getScreenManager() != null) {
-                                client.execute(() -> {
-                                    for (Screen screen : modClient.getScreenManager().getScreens()) {
-                                        if (screen.hasBrowser()) {
-                                            screen.applySavedVolume();
-                                        }
-                                    }
-                                });
-                            }
-                        }
-                    }
-                }
-                Thread.sleep(250);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Exception ignored) {
-                // Keep thread alive cleanly
-            }
-        }
+        // Intentionally no-op: replaced by tick-based window focus tracking in CinemaModClient.
     }
 
 }

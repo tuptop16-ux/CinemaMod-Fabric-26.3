@@ -1,6 +1,7 @@
 package com.cinemamod.fabric.util;
 
 import com.cinemamod.fabric.CinemaMod;
+import com.cinemamod.fabric.block.render.RenderUtil;
 import com.cinemamod.fabric.video.VideoInfo;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -18,10 +19,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Asynchronous remote image loader supporting JPEG, PNG, GIF, and BMP via ImageIO
@@ -29,8 +35,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class ImageUtil {
 
+    private static final int MAX_CACHED_TEXTURES = 192;
     private static final AtomicInteger COUNTER = new AtomicInteger(1);
-    private static final Map<String, CompletableFuture<Identifier>> TEXTURE_CACHE = new ConcurrentHashMap<>();
+    private static final AtomicLong CACHE_GENERATION = new AtomicLong(0L);
+    private static final Object CACHE_LOCK = new Object();
+    private static final Map<String, CompletableFuture<Identifier>> TEXTURE_CACHE =
+            new LinkedHashMap<>(64, 0.75f, true);
     private static final Map<String, Long> FAILED_UNTIL = new ConcurrentHashMap<>();
     private static final long RETRY_COOLDOWN_MS = 15_000L;
 
@@ -101,12 +111,65 @@ public final class ImageUtil {
             }
             FAILED_UNTIL.remove(url);
         }
-        CompletableFuture<Identifier> future = TEXTURE_CACHE.computeIfAbsent(url, ImageUtil::loadAsync);
+        CompletableFuture<Identifier> future;
+        CompletableFuture<Identifier> newFuture = null;
+        long gen = CACHE_GENERATION.get();
+        List<Identifier> evicted = null;
+        synchronized (CACHE_LOCK) {
+            future = TEXTURE_CACHE.get(url);
+            if (future == null) {
+                newFuture = new CompletableFuture<>();
+                future = newFuture;
+                TEXTURE_CACHE.put(url, future);
+                evicted = evictOverflowLocked();
+            }
+        }
+        if (evicted != null) {
+            releaseTexturesOnClientThread(evicted);
+        }
+        if (newFuture != null) {
+            startLoadAsync(url, gen, newFuture);
+        }
         return future.isDone() ? future.getNow(null) : null;
     }
 
-    private static CompletableFuture<Identifier> loadAsync(String url) {
-        return CompletableFuture.supplyAsync(() -> {
+    private static List<Identifier> evictOverflowLocked() {
+        List<Identifier> evicted = null;
+        Iterator<Map.Entry<String, CompletableFuture<Identifier>>> it = TEXTURE_CACHE.entrySet().iterator();
+        while (TEXTURE_CACHE.size() > MAX_CACHED_TEXTURES && it.hasNext()) {
+            Map.Entry<String, CompletableFuture<Identifier>> eldest = it.next();
+            it.remove();
+            CompletableFuture<Identifier> f = eldest.getValue();
+            Identifier id = f != null && f.isDone() ? f.getNow(null) : null;
+            if (id != null) {
+                if (evicted == null) {
+                    evicted = new ArrayList<>();
+                }
+                evicted.add(id);
+            }
+        }
+        return evicted;
+    }
+
+    private static boolean isCurrentCacheEntry(String url, CompletableFuture<Identifier> targetFuture) {
+        synchronized (CACHE_LOCK) {
+            return TEXTURE_CACHE.get(url) == targetFuture;
+        }
+    }
+
+    private static void removeIfSameEntry(String url, CompletableFuture<Identifier> targetFuture) {
+        synchronized (CACHE_LOCK) {
+            if (TEXTURE_CACHE.get(url) == targetFuture) {
+                TEXTURE_CACHE.remove(url);
+            }
+        }
+    }
+
+    private static void startLoadAsync(String url, long generation, CompletableFuture<Identifier> targetFuture) {
+        CompletableFuture.supplyAsync(() -> {
+            if (CACHE_GENERATION.get() != generation || !isCurrentCacheEntry(url, targetFuture)) {
+                return null;
+            }
             try {
                 HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                         .timeout(Duration.ofSeconds(8))
@@ -115,12 +178,18 @@ public final class ImageUtil {
                         .GET()
                         .build();
                 HttpResponse<byte[]> resp = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofByteArray());
+                if (CACHE_GENERATION.get() != generation || !isCurrentCacheEntry(url, targetFuture)) {
+                    return null;
+                }
                 if (resp.statusCode() < 200 || resp.statusCode() >= 300 || resp.body() == null || resp.body().length == 0) {
                     CinemaMod.LOGGER.warning("[CinemaMod] 썸네일 HTTP 오류 (" + resp.statusCode() + "): " + url);
                     return null;
                 }
                 byte[] bytes = resp.body();
                 BufferedImage bi = ImageIO.read(new ByteArrayInputStream(bytes));
+                if (CACHE_GENERATION.get() != generation || !isCurrentCacheEntry(url, targetFuture)) {
+                    return null;
+                }
                 if (bi != null) {
                     return bufferedToNativeImage(bi);
                 }
@@ -130,26 +199,36 @@ public final class ImageUtil {
                 CinemaMod.LOGGER.warning("[CinemaMod] 이미지 로드 실패 (" + url + "): " + e.getMessage());
                 return null;
             }
-        }).thenCompose(nativeImage -> {
+        }).thenAccept(nativeImage -> {
             if (nativeImage == null) {
-                TEXTURE_CACHE.remove(url);
-                FAILED_UNTIL.put(url, System.currentTimeMillis() + RETRY_COOLDOWN_MS);
-                return CompletableFuture.completedFuture(null);
+                removeIfSameEntry(url, targetFuture);
+                if (CACHE_GENERATION.get() == generation) {
+                    FAILED_UNTIL.put(url, System.currentTimeMillis() + RETRY_COOLDOWN_MS);
+                }
+                targetFuture.complete(null);
+                return;
             }
-            CompletableFuture<Identifier> registered = new CompletableFuture<>();
+            if (CACHE_GENERATION.get() != generation || !isCurrentCacheEntry(url, targetFuture)) {
+                nativeImage.close();
+                targetFuture.complete(null);
+                return;
+            }
             Minecraft client = Minecraft.getInstance();
             if (client == null) {
                 nativeImage.close();
-                TEXTURE_CACHE.remove(url);
-                registered.complete(null);
-                return registered;
+                removeIfSameEntry(url, targetFuture);
+                targetFuture.complete(null);
+                return;
             }
             client.execute(() -> {
                 try {
-                    if (RenderSystem.tryGetDevice() == null) {
+                    if (CACHE_GENERATION.get() != generation
+                            || !isCurrentCacheEntry(url, targetFuture)
+                            || RenderSystem.tryGetDevice() == null
+                            || client.getTextureManager() == null) {
                         nativeImage.close();
-                        TEXTURE_CACHE.remove(url);
-                        registered.complete(null);
+                        removeIfSameEntry(url, targetFuture);
+                        targetFuture.complete(null);
                         return;
                     }
                     Identifier texId = Identifier.fromNamespaceAndPath(
@@ -163,14 +242,13 @@ public final class ImageUtil {
                     };
                     dyn.upload();
                     client.getTextureManager().register(texId, dyn);
-                    registered.complete(texId);
+                    targetFuture.complete(texId);
                 } catch (Exception e) {
                     nativeImage.close();
-                    TEXTURE_CACHE.remove(url);
-                    registered.complete(null);
+                    removeIfSameEntry(url, targetFuture);
+                    targetFuture.complete(null);
                 }
             });
-            return registered;
         });
     }
 
@@ -195,16 +273,49 @@ public final class ImageUtil {
         return out;
     }
 
-    public static void clearCache() {
-        Minecraft client = Minecraft.getInstance();
-        for (CompletableFuture<Identifier> future : TEXTURE_CACHE.values()) {
-            Identifier id = future.getNow(null);
-            if (id != null && client != null) {
-                client.execute(() -> client.getTextureManager().release(id));
-            }
+    private static void releaseTexturesOnClientThread(List<Identifier> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
         }
-        TEXTURE_CACHE.clear();
+        for (Identifier id : ids) {
+            RenderUtil.invalidateTextureRenderTypes(id);
+        }
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) {
+            return;
+        }
+        Runnable task = () -> {
+            if (RenderSystem.tryGetDevice() != null && client.getTextureManager() != null) {
+                for (Identifier id : ids) {
+                    RenderUtil.invalidateTextureRenderTypes(id);
+                    try {
+                        client.getTextureManager().release(id);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        };
+        if (client.isSameThread()) {
+            task.run();
+        } else {
+            client.execute(task);
+        }
+    }
+
+    public static void clearCache() {
+        CACHE_GENERATION.incrementAndGet();
+        List<Identifier> toRelease = new ArrayList<>();
+        synchronized (CACHE_LOCK) {
+            for (CompletableFuture<Identifier> future : TEXTURE_CACHE.values()) {
+                Identifier id = future != null && future.isDone() ? future.getNow(null) : null;
+                if (id != null) {
+                    toRelease.add(id);
+                }
+            }
+            TEXTURE_CACHE.clear();
+        }
         FAILED_UNTIL.clear();
+        releaseTexturesOnClientThread(toRelease);
     }
 
 }

@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CinemaMod // Deck 26.3</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-mode="dark" data-route="queue">
+  <!-- Static lightweight studio backdrop (0% idle repaint) -->
+  <div id="stage-backdrop" class="stage-backdrop" aria-hidden="true">
+    <div class="stage-scanlines"></div>
+    <div class="stage-watermark">CINEMAMOD // RESPECT DECK</div>
+  </div>
+
+  <main id="stage-root" class="stage-root">
+    <section
+      id="cinema-shell"
+      class="cinema-shell is-hidden"
+      role="dialog"
+      aria-label="CinemaMod UI"
+      data-radius-mode="chamfer"
+    >
+      <div class="shell-accent-bar" aria-hidden="true"></div>
+      <div class="shell-corner shell-corner--tl" aria-hidden="true"></div>
+      <div class="shell-corner shell-corner--tr" aria-hidden="true"></div>
+      <div class="shell-corner shell-corner--bl" aria-hidden="true"></div>
+      <div class="shell-corner shell-corner--br" aria-hidden="true"></div>
+      <div class="shell-side-rail" aria-hidden="true"></div>
+
+      <!-- Header / Drag Handle -->
+      <header id="shell-header" class="shell-header">
+        <div class="brand-cluster" data-tip-key="tip_drag_header">
+          <div class="brand-emblem" aria-hidden="true">
+            <svg viewBox="0 0 28 28" class="icon-brand">
+              <polygon points="14,1 26,8 26,20 14,27 2,20 2,8" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <polygon points="11,9 20,14 11,19" fill="currentColor" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="brand-title-row">
+              <span class="brand-name">CINEMAMOD</span>
+              <span class="brand-ver" id="brand-version">26.3.5</span>
+            </div>
+            <span class="brand-sub" id="brand-route-sub">STAGE 01 // QUEUE</span>
+          </div>
+          <div class="update-cluster hidden" id="update-cluster">
+            <button
+              id="btn-update-badge"
+              class="update-badge"
+              type="button"
+              data-action="update-click"
+              data-tip-key="tip_update"
+            >
+              <span class="update-progress-bar" id="update-progress-bar" aria-hidden="true"></span>
+              <span class="update-dot"></span>
+              <span class="update-label" id="update-badge-text">NEW</span>
+            </button>
+            <button
+              id="btn-update-release"
+              class="update-release-btn hidden"
+              type="button"
+              data-action="open-update"
+              data-tip-key="tip_open_release"
+            >
+              <span data-i18n="update_release_btn">Release</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Compositor-only sliding tab indicator -->
+        <nav class="nav-tabs" id="nav-tabs" role="tablist" aria-label="CinemaMod Navigation">
+          <div class="nav-indicator" id="nav-indicator" aria-hidden="true"></div>
+          <button class="nav-tab is-active" type="button" role="tab" data-route="queue" aria-selected="true">
+            <span class="nav-tab-inner">
+              <svg class="icon-svg" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 5h14M3 10h10M3 15h7M14 11l4 3-4 3v-6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter" />
+              </svg>
+              <span class="nav-tab-copy">
+                <span class="nav-tab-eyebrow">STAGE</span>
+                <span class="nav-tab-label" data-i18n="tab_queue">Queue</span>
+              </span>
+            </span>
+          </button>
+          <button class="nav-tab" type="button" role="tab" data-route="settings" aria-selected="false">
+            <span class="nav-tab-inner">
+              <svg class="icon-svg" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 6h4m4 0h6M3 14h8m4 0h2M7 4v4M11 12v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" />
+              </svg>
+              <span class="nav-tab-copy">
+                <span class="nav-tab-eyebrow">CONFIG</span>
+                <span class="nav-tab-label" data-i18n="tab_settings">Settings</span>
+              </span>
+            </span>
+          </button>
+          <button class="nav-tab" type="button" role="tab" data-route="theme" aria-selected="false">
+            <span class="nav-tab-inner">
+              <svg class="icon-svg" viewBox="0 0 20 20" aria-hidden="true">
+                <polygon points="10,2 18,10 10,18 2,10" fill="none" stroke="currentColor" stroke-width="1.7" />
+                <polygon points="10,6 14,10 10,14 6,10" fill="currentColor" />
+              </svg>
+              <span class="nav-tab-copy">
+                <span class="nav-tab-eyebrow">STUDIO</span>
+                <span class="nav-tab-label" data-i18n="tab_theme">Studio</span>
+              </span>
+            </span>
+          </button>
+          <button class="nav-tab" type="button" role="tab" data-route="history" aria-selected="false">
+            <span class="nav-tab-inner">
+              <svg class="icon-svg" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M4 10a6 6 0 1 0 1.8-4.2L3 8.5M3 4.5v4h4M10 7v3.5l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" stroke-linejoin="miter" />
+              </svg>
+              <span class="nav-tab-copy">
+                <span class="nav-tab-eyebrow">ARCHIVE</span>
+                <span class="nav-tab-label" data-i18n="tab_history">History</span>
+              </span>
+            </span>
+          </button>
+        </nav>
+
+        <!-- Header Quick Actions -->
+        <div class="header-actions">
+          <button class="header-btn header-btn--accent" type="button" id="btn-open-browser" data-action="open-browser" data-tip-key="tip_browser">
+            <svg class="icon-svg" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3 4h14v12H3zM3 8h14M10 10v4m-2-2h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" />
+            </svg>
+            <span class="header-btn-label" data-i18n="btn_browser">Browser</span>
+            <kbd class="keycap" id="keycap-browser">G</kbd>
+          </button>
+          <button class="header-btn header-btn--icon" type="button" id="btn-resync" data-action="resync" data-tip-key="resync_btn">
+            <svg class="icon-svg icon-spin-target" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M16 10a6 6 0 0 1-10.2 4.3M4 10a6 6 0 0 1 10.2-4.3M14.5 2.5v3.5H11M5.5 17.5V14H9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" />
+            </svg>
+          </button>
+          <button class="header-btn header-btn--icon hidden" type="button" id="btn-center-reset" data-action="reset-pos" data-tip-key="studio_center_reset">
+            <svg class="icon-svg" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M10 2v4M10 14v4M2 10h4M14 10h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square" />
+              <rect x="8" y="8" width="4" height="4" fill="currentColor" />
+            </svg>
+          </button>
+          <button class="header-btn header-btn--close" type="button" id="btn-close" data-action="close" data-tip-key="close_label">
+            <svg class="icon-svg" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" />
+            </svg>
+            <kbd class="keycap keycap--close" id="keycap-queue">R</kbd>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Route Viewport -->
+      <div class="route-viewport" id="route-viewport">
+        <!-- ROUTE: QUEUE -->
+        <section id="view-queue" class="route-panel is-active" role="tabpanel" aria-label="Queue">
+          <div id="now-playing-container" class="now-playing-container"></div>
+          <div class="queue-section">
+            <div class="section-bar">
+              <div class="section-bar-left">
+                <span class="section-slash" aria-hidden="true"></span>
+                <span class="section-eyebrow">UP NEXT</span>
+                <h2 class="section-title" data-i18n="queue_heading">Up Next</h2>
+                <span class="stat-pill" id="queue-count-pill">0</span>
+                <span class="stat-pill stat-pill--subtle tabular" id="queue-total-pill">Total 0:00</span>
+              </div>
+              <div class="section-bar-right">
+                <button class="mini-cta" type="button" data-action="open-browser">
+                  <svg class="icon-svg-sm" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.8" />
+                  </svg>
+                  <span data-i18n="queue_add">Add Video</span>
+                </button>
+              </div>
+            </div>
+            <div id="queue-list" class="queue-list scroll-y"></div>
+          </div>
+        </section>
+
+        <!-- ROUTE: SETTINGS -->
+        <section id="view-settings" class="route-panel scroll-y" role="tabpanel" aria-label="Settings">
+          <div id="settings-container" class="settings-grid"></div>
+        </section>
+
+        <!-- ROUTE: THEME STUDIO -->
+        <section id="view-theme" class="route-panel scroll-y" role="tabpanel" aria-label="Studio">
+          <div id="theme-container" class="theme-studio-grid"></div>
+        </section>
+
+        <!-- ROUTE: HISTORY -->
+        <section id="view-history" class="route-panel" role="tabpanel" aria-label="History">
+          <div class="history-toolbar">
+            <div class="search-field">
+              <svg class="search-icon" viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                <path d="M13.2 13.2L17 17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" />
+              </svg>
+              <input
+                type="text"
+                id="history-search"
+                class="search-input"
+                placeholder="Search title or requester..."
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" id="history-search-clear" class="search-clear hidden" aria-label="Clear search">×</button>
+            </div>
+            <div class="history-meta">
+              <span class="stat-pill tabular" id="history-count-pill">0</span>
+            </div>
+          </div>
+          <div id="history-list" class="history-list scroll-y"></div>
+        </section>
+      </div>
+
+      <!-- Persistent Footer Control Deck -->
+      <footer id="shell-footer" class="shell-footer">
+        <div class="footer-volume">
+          <button type="button" class="vol-icon-btn" id="btn-mute-toggle" data-action="toggle-mute" data-tip-key="tip_mute">
+            <svg class="icon-svg" id="vol-icon" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M3 7.5h3.5L11 4v12l-4.5-3.5H3z" fill="currentColor" />
+              <path d="M13.5 7.2a4 4 0 0 1 0 5.6M15.8 5a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+            </svg>
+          </button>
+          <div class="cinema-range-wrap cinema-range-wrap--footer">
+            <input
+              type="range"
+              id="footer-volume-slider"
+              class="cinema-range"
+              min="0"
+              max="100"
+              step="1"
+              value="50"
+              aria-label="Cinema Volume"
+            />
+          </div>
+          <span class="vol-value tabular" id="footer-volume-label">50%</span>
+        </div>
+
+        <div class="footer-pills">
+          <button type="button" class="deck-pill" id="pill-cc" data-action="toggle-cc" data-tip-key="cc_label">
+            <span class="deck-pill-dot"></span>
+            <span id="pill-cc-text">CC OFF</span>
+          </button>
+          <button type="button" class="deck-pill" id="pill-res" data-action="cycle-res" data-tip-key="res_label">
+            <span class="deck-pill-tag">RES</span>
+            <span class="tabular" id="pill-res-text">720p</span>
+          </button>
+          <button type="button" class="deck-pill" id="pill-fps" data-action="cycle-fps" data-tip-key="fps_label">
+            <span class="deck-pill-tag">FPS</span>
+            <span class="tabular" id="pill-fps-text">30fps</span>
+          </button>
+        </div>
+
+        <div class="footer-status">
+          <span class="footer-hint" id="footer-hint">R / ESC Close · G Browser</span>
+          <span class="sync-badge" id="footer-sync-badge" data-tip-key="tip_sync">
+            <span class="sync-dot" id="footer-sync-dot"></span>
+            <span class="sync-label" id="footer-sync-text">SYNC</span>
+          </span>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

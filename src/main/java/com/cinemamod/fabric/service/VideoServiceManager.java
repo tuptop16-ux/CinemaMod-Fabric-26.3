@@ -4,15 +4,20 @@ import com.cinemamod.fabric.CinemaMod;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class VideoServiceManager {
 
     private final Map<String, VideoService> registry;
+    private final Set<VideoService> fallbackServices;
 
     public VideoServiceManager() {
         registry = new ConcurrentHashMap<>();
+        fallbackServices = ConcurrentHashMap.newKeySet();
     }
 
     public void register(VideoService videoService) {
@@ -23,6 +28,29 @@ public class VideoServiceManager {
 
     public void unregisterAll() {
         registry.clear();
+        fallbackServices.clear();
+    }
+
+    public boolean isRegistered(String name) {
+        return name != null && registry.containsKey(name);
+    }
+
+    public Collection<VideoService> getRegisteredServices() {
+        return List.copyOf(registry.values());
+    }
+
+    public boolean isFallback(VideoService service) {
+        if (service == null) {
+            return false;
+        }
+        if (fallbackServices.contains(service)) {
+            return true;
+        }
+        if (service.getName() != null && registry.get(service.getName()) == service) {
+            return false;
+        }
+        String url = service.getUrl();
+        return url != null && url.contains(":57987/");
     }
 
     public VideoService getByName(String name) {
@@ -47,12 +75,13 @@ public class VideoServiceManager {
             default -> null;
         };
         if (fallback != null) {
+            fallbackServices.add(fallback);
             CinemaMod.LOGGER.info("[CinemaMod] Using fallback VideoService '" + name + "' -> " + fallback.getUrl());
         }
         return fallback;
     }
 
-    private static String resolveServerHost() {
+    public static String resolveServerHost() {
         try {
             Minecraft client = Minecraft.getInstance();
             if (client != null) {

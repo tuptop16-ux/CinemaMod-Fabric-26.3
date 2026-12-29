@@ -13,6 +13,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
 
@@ -20,6 +21,9 @@ import java.util.Locale;
  * Modern glassmorphism Video History screen replacing legacy vanilla social_interactions panel.
  */
 public class VideoHistoryScreen extends Screen {
+
+    @Nullable
+    private final Screen parent;
 
     private ModernTextField searchBox;
     private VideoListWidget videoListWidget;
@@ -34,14 +38,19 @@ public class VideoHistoryScreen extends Screen {
     private int listH;
 
     public VideoHistoryScreen() {
+        this(null);
+    }
+
+    public VideoHistoryScreen(@Nullable Screen parent) {
         super(Component.translatable("gui.cinemamod.history.title"));
+        this.parent = parent;
     }
 
     @Override
     protected void init() {
         Minecraft mc = Minecraft.getInstance();
-        panelW = Math.min(440, this.width - 20);
-        panelH = Math.min(312, this.height - 16);
+        panelW = Math.max(180, Math.min(440, this.width - 16));
+        panelH = Math.max(140, Math.min(312, this.height - 16));
         panelX = (this.width - panelW) / 2;
         panelY = (this.height - panelH) / 2;
 
@@ -109,6 +118,16 @@ public class VideoHistoryScreen extends Screen {
             if (videoListWidget != null) {
                 videoListWidget.setSearch(normalized);
             }
+        }
+    }
+
+    @Override
+    public void onClose() {
+        Minecraft mc = Minecraft.getInstance();
+        if (parent != null) {
+            mc.gui.setScreen(parent);
+        } else {
+            super.onClose();
         }
     }
 

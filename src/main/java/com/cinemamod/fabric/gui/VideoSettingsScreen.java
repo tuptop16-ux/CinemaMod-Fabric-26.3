@@ -21,8 +21,8 @@ import org.jetbrains.annotations.Nullable;
  */
 public class VideoSettingsScreen extends Screen {
 
-    private static final int ROW_H = 22;
-    private static final int ROW_GAP = 5;
+    private static final int ROW_H = 21;
+    private static final int ROW_GAP = 4;
 
     @Nullable
     private final Screen parent;
@@ -50,8 +50,8 @@ public class VideoSettingsScreen extends Screen {
         CinemaModClient modClient = CinemaModClient.getInstance();
         VideoSettings settings = modClient.getVideoSettings();
 
-        panelW = Math.min(460, this.width - 20);
-        panelH = Math.min(312, this.height - 14);
+        panelW = Math.max(200, Math.min(460, this.width - 16));
+        panelH = Math.max(180, Math.min(346, this.height - 10));
         panelX = (this.width - panelW) / 2;
         panelY = (this.height - panelH) / 2;
 
@@ -72,7 +72,13 @@ public class VideoSettingsScreen extends Screen {
             Component upd = Component.translatable("gui.cinemamod.update.badge", UpdateChecker.getLatestVersion());
             int uw = UiTheme.width(mc.font, upd) + 14;
             addRenderableWidget(new ModernButton(panelX + panelW - pad - 26 - uw, panelY + 5, uw, 20, upd,
-                    b -> UpdateChecker.openReleasePage())
+                    b -> {
+                        if (UpdateChecker.canAutoUpdate()) {
+                            UpdateChecker.startAutoUpdate();
+                        } else {
+                            UpdateChecker.openReleasePage();
+                        }
+                    })
                     .variant(ModernButton.Variant.ACCENT));
         }
 
@@ -117,7 +123,8 @@ public class VideoSettingsScreen extends Screen {
                 v -> settings.setAmbientIntensity((float) v)
         ).onRelease(settings::saveAsync));
 
-        double spreadNorm = Math.max(0.0, Math.min(1.0, (settings.getAmbientSpread() - 0.15f) / 0.85f));
+        float spreadSpan = Math.max(0.01f, VideoSettings.MAX_AMBIENT_SPREAD - VideoSettings.MIN_AMBIENT_SPREAD);
+        double spreadNorm = Math.max(0.0, Math.min(1.0, (settings.getAmbientSpread() - VideoSettings.MIN_AMBIENT_SPREAD) / spreadSpan));
         addRenderableWidget(new ModernSlider(
                 rightX, y, halfW, 26,
                 Component.translatable("gui.cinemamod.settings.ambient_spread_label"),
@@ -206,6 +213,54 @@ public class VideoSettingsScreen extends Screen {
                 Component.translatable("gui.cinemamod.settings.check_updates"),
                 settings.isCheckUpdates(),
                 settings::setCheckUpdates));
+        y += ROW_H + ROW_GAP;
+
+        // Row 9: Background Playback | Unfocused Audio Mode
+        addRenderableWidget(new ModernToggle(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.background_playback"),
+                settings.isBackgroundPlayback(),
+                val -> {
+                    settings.setBackgroundPlayback(val);
+                    if (modClient.getScreenManager() != null) {
+                        modClient.getScreenManager().applyVolumeToAll();
+                    }
+                }));
+
+        addRenderableWidget(new ModernButton(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.unfocused_audio_mode"),
+                btn -> {
+                    String next = nextMode(VideoSettings.UNFOCUSED_AUDIO_MODES, settings.getUnfocusedAudioMode());
+                    settings.setUnfocusedAudioMode(next);
+                    btn.setBadgeText(unfocusedAudioBadge(next));
+                    if (modClient.getScreenManager() != null) {
+                        modClient.getScreenManager().applyVolumeToAll();
+                    }
+                })
+                .badge(unfocusedAudioBadge(settings.getUnfocusedAudioMode())));
+        y += ROW_H + ROW_GAP;
+
+        // Row 10: Out-of-Range Mode | Distance Audio Attenuation
+        addRenderableWidget(new ModernButton(leftX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.out_of_range_mode"),
+                btn -> {
+                    String next = nextMode(VideoSettings.OUT_OF_RANGE_MODES, settings.getOutOfRangeMode());
+                    settings.setOutOfRangeMode(next);
+                    btn.setBadgeText(outOfRangeBadge(next));
+                    if (modClient.getScreenManager() != null) {
+                        modClient.getScreenManager().applyVolumeToAll();
+                    }
+                })
+                .badge(outOfRangeBadge(settings.getOutOfRangeMode())));
+
+        addRenderableWidget(new ModernToggle(rightX, y, halfW, ROW_H,
+                Component.translatable("gui.cinemamod.settings.distance_attenuation"),
+                settings.isDistanceAudioAttenuation(),
+                val -> {
+                    settings.setDistanceAudioAttenuation(val);
+                    if (modClient.getScreenManager() != null) {
+                        modClient.getScreenManager().applyVolumeToAll();
+                    }
+                }));
         y += ROW_H + ROW_GAP + 4;
 
         // Bottom row: Customize UI | Done
@@ -229,8 +284,31 @@ public class VideoSettingsScreen extends Screen {
         return dist + "m";
     }
 
+    private static String nextMode(String[] modes, String current) {
+        if (modes == null || modes.length == 0) {
+            return current;
+        }
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i].equalsIgnoreCase(current)) {
+                return modes[(i + 1) % modes.length];
+            }
+        }
+        return modes[0];
+    }
+
+    private static String unfocusedAudioBadge(String mode) {
+        String key = "gui.cinemamod.settings.unfocused_mode." + (mode != null ? mode.toLowerCase() : "duck");
+        return Component.translatable(key).getString();
+    }
+
+    private static String outOfRangeBadge(String mode) {
+        String key = "gui.cinemamod.settings.out_of_range." + (mode != null ? mode.toLowerCase() : "mute_keep");
+        return Component.translatable(key).getString();
+    }
+
     private static float sliderToSpread(double sliderValue) {
-        return 0.15f + (float) Math.max(0.0, Math.min(1.0, sliderValue)) * 0.85f;
+        float span = VideoSettings.MAX_AMBIENT_SPREAD - VideoSettings.MIN_AMBIENT_SPREAD;
+        return VideoSettings.MIN_AMBIENT_SPREAD + (float) Math.max(0.0, Math.min(1.0, sliderValue)) * span;
     }
 
     @Override

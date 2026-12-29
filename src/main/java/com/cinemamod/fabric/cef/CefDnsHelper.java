@@ -52,7 +52,7 @@ public final class CefDnsHelper {
 
             if (enabled) {
                 JsonObject doh = new JsonObject();
-                doh.addProperty("mode", "secure");
+                doh.addProperty("mode", "automatic");
                 doh.addProperty("templates", ADGUARD_DOH_TEMPLATE);
                 root.add("dns_over_https", doh);
             } else {

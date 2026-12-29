@@ -72,8 +72,8 @@ public class PreviewScreen implements FriendlyByteBufSerializable<PreviewScreen>
 
     public void setVideoInfo(@Nullable VideoInfo videoInfo) {
         this.videoInfo = videoInfo;
-        if (videoInfo != null && videoInfo.getThumbnailUrl() != null) {
-            ImageUtil.getCachedTextureIfReady(videoInfo.getThumbnailUrl());
+        if (videoInfo != null) {
+            ImageUtil.getThumbnailForVideo(videoInfo);
         }
     }
 
@@ -96,7 +96,7 @@ public class PreviewScreen implements FriendlyByteBufSerializable<PreviewScreen>
 
     @Nullable
     public Identifier getThumbnailTexture() {
-        return videoInfo != null ? ImageUtil.getCachedTextureIfReady(videoInfo.getThumbnailUrl()) : null;
+        return videoInfo != null ? ImageUtil.getThumbnailForVideo(videoInfo) : null;
     }
 
     public void placeBlockIfLoaded() {

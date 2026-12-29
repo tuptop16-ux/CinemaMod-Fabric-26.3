@@ -1,6 +1,7 @@
 {
   "parent": "block/cube_all",
   "textures": {
-    "all": "null"
+    "all": "minecraft:block/black_concrete",
+    "particle": "minecraft:block/black_concrete"
   }
 }

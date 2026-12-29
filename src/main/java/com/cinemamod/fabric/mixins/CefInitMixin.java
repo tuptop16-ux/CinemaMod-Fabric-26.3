@@ -14,9 +14,13 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -141,15 +145,103 @@ public class CefInitMixin {
         }
     }
 
+    private static boolean isProfileInUseByOtherProcess(File profileDir) {
+        if (profileDir == null || !profileDir.isDirectory()) {
+            return false;
+        }
+        String profilePathLower;
+        try {
+            profilePathLower = profileDir.getCanonicalPath().toLowerCase(Locale.ROOT);
+        } catch (IOException e) {
+            profilePathLower = profileDir.getAbsolutePath().toLowerCase(Locale.ROOT);
+        }
+
+        // Check if any live jcef_helper process references this profile directory
+        long selfPid = ProcessHandle.current().pid();
+        try {
+            final String needle = profilePathLower;
+            boolean liveHelperUsingProfile = ProcessHandle.allProcesses().anyMatch(handle -> {
+                try {
+                    if (handle.pid() == selfPid || !handle.isAlive() || !isCefHelper(handle)) {
+                        return false;
+                    }
+                    Optional<String> cmdLine = handle.info().commandLine();
+                    return cmdLine.isPresent() && cmdLine.get().toLowerCase(Locale.ROOT).contains(needle);
+                } catch (Throwable ignored) {
+                    return false;
+                }
+            });
+            if (liveHelperUsingProfile) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // Check Unix SingletonLock symlink PID if present
+        File singletonLock = new File(profileDir, "SingletonLock");
+        if (Files.isSymbolicLink(singletonLock.toPath())) {
+            try {
+                String target = Files.readSymbolicLink(singletonLock.toPath()).toString();
+                int dashIdx = target.lastIndexOf('-');
+                if (dashIdx >= 0 && dashIdx + 1 < target.length()) {
+                    long pid = Long.parseLong(target.substring(dashIdx + 1));
+                    if (pid != selfPid && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // Check OS file lock on SingletonLock or LOCK if present
+        if (isOsLocked(singletonLock) || isOsLocked(new File(profileDir, "LOCK"))) {
+            return true;
+        }
+
+        // Check advisory JVM profile lock file
+        File advisoryLock = new File(profileDir, ".cinemamod-profile.lock");
+        if (advisoryLock.exists()) {
+            try (FileChannel ch = FileChannel.open(advisoryLock.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+                 FileLock lock = ch.tryLock()) {
+                if (lock == null) {
+                    return true;
+                }
+            } catch (OverlappingFileLockException | IOException e) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOsLocked(File file) {
+        if (!file.exists() || Files.isSymbolicLink(file.toPath())) {
+            return false;
+        }
+        try (FileChannel ch = FileChannel.open(file.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE);
+             FileLock lock = ch.tryLock()) {
+            return lock == null;
+        } catch (OverlappingFileLockException | IOException e) {
+            return true;
+        }
+    }
+
     private static void cleanupStaleInstances(File librariesDir) {
         cleanupLockFilesInDir(librariesDir);
+
+        // Preserve persistent profile directory; only clean stale lock files if unoccupied
+        File profileDir = new File(librariesDir, "profile");
+        if (profileDir.isDirectory() && !isProfileInUseByOtherProcess(profileDir)) {
+            cleanupLockFilesInDir(profileDir);
+        }
+
         File[] children = librariesDir.listFiles();
         if (children == null) return;
         for (File child : children) {
-            if (!child.isDirectory() || !child.getName().startsWith("instance-")) {
+            String name = child.getName();
+            if (!child.isDirectory() || "profile".equals(name) || !name.startsWith("instance-")) {
                 continue;
             }
-            String pidStr = child.getName().substring("instance-".length());
+            String pidStr = name.substring("instance-".length());
             boolean alive = false;
             try {
                 long pid = Long.parseLong(pidStr);
@@ -212,7 +304,7 @@ public class CefInitMixin {
                 if (line.isEmpty()) continue;
                 String[] parts = line.split(" {2}", 2);
                 String relFilePath = parts.length == 2 ? parts[1].trim() : line;
-                if (relFilePath.startsWith("instance-")) {
+                if (relFilePath.startsWith("instance-") || relFilePath.equals("profile") || relFilePath.startsWith("profile/")) {
                     continue;
                 }
                 URL cefResourceURL = cl.getResource("cef/" + relFilePath);

@@ -16,19 +16,53 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.PreeditEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import org.jetbrains.annotations.Nullable;
+
+import java.awt.event.InputEvent;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 public class VideoRequestBrowser extends Screen {
 
+    private static final int TOOLBAR_HEIGHT = 32;
+    private static final String HOME_URL = "https://www.youtube.com";
+    private static final int SW_MAX_WIDTH = 1920;
+    private static final int SW_MAX_HEIGHT = 1080;
+
     protected static KeyMapping keyBinding;
     private static CefBrowserCinema browser;
-    private static final int BROWSER_OFFSET = 44;
+
+    @Nullable
+    private final Screen parent;
 
     private ModernTextField urlField;
+    private int margin = 24;
+    private int browserLeft;
+    private int browserTop;
+    private int browserRight;
+    private int browserBottom;
+    private boolean browserTextInputActive;
+    private boolean draggingInBrowser;
+    private int draggingButton = -1;
+    private final CinemaHtmlScreen.WheelAccumulator wheelY = new CinemaHtmlScreen.WheelAccumulator();
+    private final CinemaHtmlScreen.WheelAccumulator wheelX = new CinemaHtmlScreen.WheelAccumulator();
+    private String lastSeenUrl = "";
+    private long loadingPulseUntilMs;
 
     public VideoRequestBrowser() {
+        this(null);
+    }
+
+    public VideoRequestBrowser(@Nullable Screen parent) {
         super(Component.translatable("gui.cinemamod.browser.title"));
+        this.parent = parent;
+    }
+
+    public static KeyMapping getKeyBinding() {
+        return keyBinding;
     }
 
     public static boolean hasOpenBrowser() {
@@ -42,50 +76,102 @@ public class VideoRequestBrowser extends Screen {
         }
     }
 
+    private void computeLayout(int screenW, int screenH) {
+        margin = Math.max(6, Math.min(36, Math.min(screenW, screenH) / 14));
+        browserLeft = margin;
+        browserRight = Math.max(browserLeft, screenW - margin);
+        browserTop = margin + TOOLBAR_HEIGHT;
+        browserBottom = Math.max(browserTop, screenH - margin);
+    }
+
     @Override
     protected void init() {
         super.init();
         Minecraft mc = Minecraft.getInstance();
+        computeLayout(this.width, this.height);
 
-        if (CefUtil.isInit() && browser == null) {
-            browser = CefUtil.createBrowser("https://www.youtube.com", vx(width), vy(height));
+        int vw = vx(this.width);
+        int vy = vy(this.height);
+        if (CefUtil.isInit() && browser == null && vw > 0 && vy > 0) {
+            browser = CefUtil.createBrowser(HOME_URL, vw, vy);
+            loadingPulseUntilMs = System.currentTimeMillis() + 1800L;
         }
 
-        int barY = BROWSER_OFFSET - 28;
+        int barY = margin + 5;
         int barH = 22;
 
         if (browser == null) {
-            addRenderableWidget(new ModernButton(width - BROWSER_OFFSET - 22, barY, 22, barH, Component.empty(), b -> onClose())
+            addRenderableWidget(new ModernButton(browserRight - 22, barY, 22, barH, Component.empty(), b -> onClose())
                     .variant(ModernButton.Variant.GHOST)
                     .icon(ModernIcons.Icon.CLOSE, 8));
             return;
         }
 
-        addRenderableWidget(new ModernButton(BROWSER_OFFSET, barY, 22, barH, Component.empty(), b -> browser.goBack())
+        addRenderableWidget(new ModernButton(browserLeft, barY, 22, barH, Component.empty(), b -> {
+            browser.goBack();
+            loadingPulseUntilMs = System.currentTimeMillis() + 1200L;
+        })
                 .variant(ModernButton.Variant.SURFACE)
-                .icon(ModernIcons.Icon.CHEVRON_LEFT, 9));
+                .icon(ModernIcons.Icon.CHEVRON_LEFT, 9)
+                .tooltip(Component.translatable("gui.cinemamod.browser.back")));
 
-        addRenderableWidget(new ModernButton(BROWSER_OFFSET + 26, barY, 22, barH, Component.empty(), b -> browser.goForward())
+        addRenderableWidget(new ModernButton(browserLeft + 26, barY, 22, barH, Component.empty(), b -> {
+            browser.goForward();
+            loadingPulseUntilMs = System.currentTimeMillis() + 1200L;
+        })
                 .variant(ModernButton.Variant.SURFACE)
-                .icon(ModernIcons.Icon.CHEVRON_RIGHT, 9));
+                .icon(ModernIcons.Icon.CHEVRON_RIGHT, 9)
+                .tooltip(Component.translatable("gui.cinemamod.browser.forward")));
 
-        int reqW = Math.max(66, UiTheme.width(mc.font, Component.translatable("gui.cinemamod.browser.request")) + 24);
-        addRenderableWidget(new ModernButton(width - BROWSER_OFFSET - 26 - reqW, barY, reqW, barH,
+        addRenderableWidget(new ModernButton(browserLeft + 52, barY, 22, barH, Component.empty(), b -> {
+            String cur = browser.getURL();
+            if (cur != null && !cur.isBlank()) {
+                browser.loadURL(cur);
+                loadingPulseUntilMs = System.currentTimeMillis() + 1500L;
+            }
+        })
+                .variant(ModernButton.Variant.SURFACE)
+                .icon(ModernIcons.Icon.REPLAY, 9)
+                .tooltip(Component.translatable("gui.cinemamod.browser.reload")));
+
+        addRenderableWidget(new ModernButton(browserLeft + 78, barY, 22, barH, Component.empty(), b -> {
+            browser.loadURL(HOME_URL);
+            loadingPulseUntilMs = System.currentTimeMillis() + 1500L;
+        })
+                .variant(ModernButton.Variant.SURFACE)
+                .icon(ModernIcons.Icon.BROWSER, 9)
+                .tooltip(Component.translatable("gui.cinemamod.browser.home")));
+
+        int reqW = Math.max(60, Math.min(120, UiTheme.width(mc.font, Component.translatable("gui.cinemamod.browser.request")) + 24));
+        addRenderableWidget(new ModernButton(browserRight - 26 - reqW, barY, reqW, barH,
                 Component.translatable("gui.cinemamod.browser.request"), b -> requestCurrentUrl(mc))
                 .variant(ModernButton.Variant.ACCENT)
                 .icon(ModernIcons.Icon.PLUS, 8)
                 .bold(true));
 
-        addRenderableWidget(new ModernButton(width - BROWSER_OFFSET - 22, barY, 22, barH, Component.empty(), b -> onClose())
+        addRenderableWidget(new ModernButton(browserRight - 22, barY, 22, barH, Component.empty(), b -> onClose())
                 .variant(ModernButton.Variant.GHOST)
                 .icon(ModernIcons.Icon.CLOSE, 8));
 
-        int fieldX = BROWSER_OFFSET + 52;
-        int fieldW = Math.max(80, width - BROWSER_OFFSET * 2 - 52 - reqW - 32);
-        urlField = new ModernTextField(mc.font, fieldX, barY, fieldW, barH, Component.literal("URL"), ModernIcons.Icon.SEARCH);
+        int fieldX = browserLeft + 104;
+        int fieldW = Math.max(40, (browserRight - 26 - reqW - 6) - fieldX);
+        String existingUrl = urlField != null ? urlField.getValue() : browser.getURL();
+        urlField = new ModernTextField(mc.font, fieldX, barY, fieldW, barH, Component.literal("URL / Search"), ModernIcons.Icon.SEARCH);
         urlField.setMaxLength(65535);
-        urlField.setValue(browser.getURL());
+        urlField.setValue(existingUrl);
         addRenderableWidget(urlField);
+
+        syncBrowserTextInputFocus(mc, true);
+    }
+
+    private void syncBrowserTextInputFocus(Minecraft mc, boolean active) {
+        if (mc == null) {
+            return;
+        }
+        if (browserTextInputActive != active) {
+            browserTextInputActive = active;
+            mc.onTextInputFocusChange(this, active);
+        }
     }
 
     private void requestCurrentUrl(Minecraft mc) {
@@ -101,20 +187,30 @@ public class VideoRequestBrowser extends Screen {
     }
 
     @Override
+    public boolean capturesInput() {
+        return browser != null && (urlField == null || !urlField.isFocused());
+    }
+
+    @Override
     public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         super.extractBackground(g, mouseX, mouseY, partialTick);
-        int topX = BROWSER_OFFSET - 6;
-        int topY = BROWSER_OFFSET - 34;
-        int topW = width - (BROWSER_OFFSET - 6) * 2;
-        int topH = height - topY - (BROWSER_OFFSET - 8);
+        int pad = Math.min(6, Math.max(2, margin - 2));
+        int topX = Math.max(0, browserLeft - pad);
+        int topY = Math.max(0, margin - pad);
+        int topW = Math.max(16, (browserRight + pad) - topX);
+        int topH = Math.max(16, (browserBottom + pad) - topY);
         UiTheme.drawGlassPanel(g, topX, topY, topW, topH);
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        if (browser != null && urlField != null && !urlField.isFocused()) {
+        if (browser != null) {
             String currentUrl = browser.getURL();
-            if (!currentUrl.equals(urlField.getValue())) {
+            if (!currentUrl.equals(lastSeenUrl)) {
+                lastSeenUrl = currentUrl;
+                loadingPulseUntilMs = Math.max(loadingPulseUntilMs, System.currentTimeMillis() + 900L);
+            }
+            if (urlField != null && !urlField.isFocused() && !currentUrl.equals(urlField.getValue())) {
                 urlField.setValue(currentUrl);
                 urlField.moveCursorToStart(false);
             }
@@ -131,86 +227,98 @@ public class VideoRequestBrowser extends Screen {
 
         Identifier texId = browser.renderer.getTextureIdentifier();
         if (texId != null) {
-            graphics.blit(texId, BROWSER_OFFSET, BROWSER_OFFSET, width - BROWSER_OFFSET, height - BROWSER_OFFSET, 0.0f, 1.0f, 0.0f, 1.0f);
+            graphics.blit(texId, browserLeft, browserTop, browserRight, browserBottom, 0.0f, 1.0f, 0.0f, 1.0f);
         } else {
-            UiTheme.drawRoundedBox(graphics, BROWSER_OFFSET, BROWSER_OFFSET,
-                    width - BROWSER_OFFSET * 2, height - BROWSER_OFFSET * 2, 4, 0xFF101014, UiTheme.subtleBorder());
+            UiTheme.drawRoundedBox(graphics, browserLeft, browserTop,
+                    Math.max(1, browserRight - browserLeft), Math.max(1, browserBottom - browserTop),
+                    4, 0xFF101014, UiTheme.subtleBorder());
+            UiTheme.drawCenteredText(graphics, Minecraft.getInstance().font,
+                    Component.translatable("gui.cinemamod.browser.loading").getString(),
+                    (browserLeft + browserRight) / 2, (browserTop + browserBottom) / 2 - 4, UiTheme.textMuted());
+        }
+
+        long now = System.currentTimeMillis();
+        if (texId == null || now < loadingPulseUntilMs) {
+            int barW = Math.max(1, browserRight - browserLeft);
+            float phase = (now % 900L) / 900.0f;
+            int segW = Math.max(24, barW / 4);
+            int sx = browserLeft + Math.round((barW - segW) * phase);
+            graphics.fill(browserLeft, browserTop, browserRight, browserTop + 2, UiTheme.withAlpha(UiTheme.accentRgb(), 0.25f));
+            graphics.fill(sx, browserTop, Math.min(browserRight, sx + segW), browserTop + 2, UiTheme.accent());
         }
     }
 
     @Override
     public void onClose() {
-        super.onClose();
+        cleanupBrowserHooks();
+        forceCloseIfOpen();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null) {
+            mc.gui.setScreen(parent);
+        } else {
+            super.onClose();
+        }
+    }
+
+    @Override
+    public void removed() {
+        cleanupBrowserHooks();
+        forceCloseIfOpen();
+        super.removed();
+    }
+
+    private void cleanupBrowserHooks() {
+        draggingInBrowser = false;
+        draggingButton = -1;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && browserTextInputActive) {
+            browserTextInputActive = false;
+            mc.onTextInputFocusChange(this, false);
+        }
         if (browser != null) {
-            browser.close();
-            browser = null;
+            browser.imeFinishComposingText(false);
         }
     }
 
     @Override
     public void resize(int width, int height) {
+        computeLayout(width, height);
         super.resize(width, height);
-        if (browser != null && width > 100 && height > 100) {
-            browser.resize(vx(width), vy(height));
+        int vw = vx(width);
+        int vy = vy(height);
+        if (browser != null && vw > 0 && vy > 0) {
+            browser.resize(vw, vy);
         }
-    }
-
-    private static int remapKeyCode(int keyCode) {
-        return switch (keyCode) {
-            case InputConstants.KEY_BACKSPACE -> java.awt.event.KeyEvent.VK_BACK_SPACE;
-            case InputConstants.KEY_DELETE -> java.awt.event.KeyEvent.VK_DELETE;
-            case InputConstants.KEY_DOWN -> java.awt.event.KeyEvent.VK_DOWN;
-            case InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER -> java.awt.event.KeyEvent.VK_ENTER;
-            case InputConstants.KEY_ESCAPE -> java.awt.event.KeyEvent.VK_ESCAPE;
-            case InputConstants.KEY_LEFT -> java.awt.event.KeyEvent.VK_LEFT;
-            case InputConstants.KEY_RIGHT -> java.awt.event.KeyEvent.VK_RIGHT;
-            case InputConstants.KEY_TAB -> java.awt.event.KeyEvent.VK_TAB;
-            case InputConstants.KEY_UP -> java.awt.event.KeyEvent.VK_UP;
-            case InputConstants.KEY_PAGEUP -> java.awt.event.KeyEvent.VK_PAGE_UP;
-            case InputConstants.KEY_PAGEDOWN -> java.awt.event.KeyEvent.VK_PAGE_DOWN;
-            case InputConstants.KEY_END -> java.awt.event.KeyEvent.VK_END;
-            case InputConstants.KEY_HOME -> java.awt.event.KeyEvent.VK_HOME;
-            default -> -1;
-        };
-    }
-
-    private static int remapScanCode(int scanCode) {
-        return switch (scanCode) {
-            case 327 -> 0x47;
-            case 328 -> 0x48;
-            case 329 -> 0x49;
-            case 331 -> 0x4B;
-            case 333 -> 0x4D;
-            case 335 -> 0x4F;
-            case 336 -> 0x50;
-            case 337, 338 -> 0x51;
-            case 339 -> 0x53;
-            default -> scanCode;
-        };
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
-        int keyCode = event.key();
-        if (keyCode == InputConstants.KEY_ESCAPE) {
+        int sdlKey = event.key();
+        int sdlMods = event.modifiers();
+        if (sdlKey == InputConstants.KEY_ESCAPE) {
             onClose();
             return true;
         }
         if (urlField != null && urlField.isFocused()) {
-            if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
-                String newURL = urlField.getValue();
+            if (sdlKey == InputConstants.KEY_RETURN || sdlKey == InputConstants.KEY_NUMPADENTER) {
+                String input = urlField.getValue();
                 urlField.setFocused(false);
-                if (browser != null && newURL != null && !newURL.isBlank()) {
-                    browser.loadURL(newURL.trim());
+                syncBrowserTextInputFocus(Minecraft.getInstance(), true);
+                if (browser != null && input != null && !input.isBlank()) {
+                    browser.loadURL(normalizeOrSearchUrl(input));
+                    loadingPulseUntilMs = System.currentTimeMillis() + 1800L;
                 }
                 return true;
             }
             return urlField.keyPressed(event);
         }
         if (browser != null) {
-            int remap = remapKeyCode(keyCode);
-            if (remap != -1) {
-                browser.sendKeyPress(remap, event.modifiers(), remapScanCode(event.key()));
+            if (CinemaHtmlScreen.handleEditShortcut(browser.getMainFrame(), sdlKey, sdlMods)) {
+                return true;
+            }
+            int vk = CinemaHtmlScreen.sdlKeyToAwtVk(sdlKey);
+            if (vk != -1) {
+                browser.sendKeyPress(vk, CinemaHtmlScreen.sdlToAwtModifiers(sdlMods), 0L);
             }
         }
         return true;
@@ -218,21 +326,35 @@ public class VideoRequestBrowser extends Screen {
 
     @Override
     public boolean keyReleased(KeyEvent event) {
-        int keyCode = event.key();
-        if (keyCode == InputConstants.KEY_ESCAPE) {
+        int sdlKey = event.key();
+        int sdlMods = event.modifiers();
+        if (sdlKey == InputConstants.KEY_ESCAPE) {
             return true;
         }
         if (urlField != null && urlField.isFocused()) {
             return urlField.keyReleased(event);
         }
         if (browser != null) {
-            int remap = remapKeyCode(keyCode);
-            if (remap != -1) {
-                if (remap == java.awt.event.KeyEvent.VK_ENTER) {
-                    browser.sendKeyTyped((char) 13, 0);
-                }
-                browser.sendKeyRelease(remap, event.modifiers(), remapScanCode(event.key()));
+            int vk = CinemaHtmlScreen.sdlKeyToAwtVk(sdlKey);
+            if (vk != -1) {
+                browser.sendKeyRelease(vk, CinemaHtmlScreen.sdlToAwtModifiers(sdlMods), 0L);
             }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean preeditUpdated(PreeditEvent event) {
+        if (urlField != null && urlField.isFocused()) {
+            return urlField.preeditUpdated(event);
+        }
+        if (browser == null) {
+            return false;
+        }
+        if (event == null || event.fullText() == null || event.fullText().isEmpty()) {
+            browser.imeCancelComposing();
+        } else {
+            browser.imeSetComposition(event.fullText(), event.caretPosition());
         }
         return true;
     }
@@ -243,9 +365,14 @@ public class VideoRequestBrowser extends Screen {
             return urlField.charTyped(event);
         }
         if (browser != null) {
+            if (InputConstants.isKeyDown(InputConstants.KEY_LCONTROL)
+                    || InputConstants.isKeyDown(InputConstants.KEY_RCONTROL)
+                    || InputConstants.isKeyDown(InputConstants.KEY_LALT)) {
+                return true;
+            }
             String s = event.codepointAsString();
-            for (int i = 0; i < s.length(); i++) {
-                browser.sendKeyTyped(s.charAt(i), 0);
+            if (s != null && !s.isEmpty()) {
+                browser.imeCommitText(s);
             }
         }
         return true;
@@ -254,7 +381,7 @@ public class VideoRequestBrowser extends Screen {
     @Override
     public void mouseMoved(double mouseX, double mouseY) {
         super.mouseMoved(mouseX, mouseY);
-        if (browser != null && (urlField == null || !urlField.isFocused())) {
+        if (browser != null && isInBrowserBounds(mouseX, mouseY)) {
             browser.sendMouseMove(mx(mouseX), my(mouseY));
         }
     }
@@ -262,26 +389,92 @@ public class VideoRequestBrowser extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         boolean widgetHandled = super.mouseClicked(event, doubleClick);
+        boolean overUrl = urlField != null && urlField.isMouseOver(event.x(), event.y());
         if (urlField != null) {
-            urlField.setFocused(urlField.isMouseOver(event.x(), event.y()));
+            urlField.setFocused(overUrl);
         }
+        syncBrowserTextInputFocus(Minecraft.getInstance(), !overUrl && browser != null);
+
+        if (widgetHandled || overUrl) {
+            return true;
+        }
+        if (browser != null && isInBrowserBounds(event.x(), event.y())) {
+            int btn = event.button();
+            if (btn == InputConstants.MOUSE_BUTTON_LEFT
+                    || btn == InputConstants.MOUSE_BUTTON_MIDDLE
+                    || btn == InputConstants.MOUSE_BUTTON_RIGHT) {
+                draggingInBrowser = true;
+                draggingButton = btn;
+                browser.setFocus(true);
+                browser.sendMousePress(
+                        mx(event.x()),
+                        my(event.y()),
+                        btn,
+                        CinemaHtmlScreen.sdlToAwtModifiers(event.modifiers()),
+                        doubleClick
+                );
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (draggingInBrowser && browser != null) {
+            int btn = draggingButton >= 0 ? draggingButton : event.button();
+            browser.sendMouseDrag(
+                    mx(event.x()),
+                    my(event.y()),
+                    btn,
+                    CinemaHtmlScreen.sdlToAwtModifiers(event.modifiers())
+            );
+            return true;
+        }
+        boolean widgetHandled = super.mouseDragged(event, dragX, dragY);
         if (widgetHandled || (urlField != null && urlField.isFocused())) {
             return true;
         }
-        if (browser != null && event.button() == 0 && isInBrowserBounds(event.x(), event.y())) {
-            browser.sendMousePress(mx(event.x()), my(event.y()), event.button());
+        if (browser != null && isInBrowserBounds(event.x(), event.y())) {
+            browser.sendMouseDrag(
+                    mx(event.x()),
+                    my(event.y()),
+                    event.button(),
+                    CinemaHtmlScreen.sdlToAwtModifiers(event.modifiers())
+            );
         }
         return true;
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (draggingInBrowser && browser != null) {
+            int btn = draggingButton >= 0 ? draggingButton : event.button();
+            draggingInBrowser = false;
+            draggingButton = -1;
+            browser.sendMouseRelease(
+                    mx(event.x()),
+                    my(event.y()),
+                    btn,
+                    CinemaHtmlScreen.sdlToAwtModifiers(event.modifiers())
+            );
+            return true;
+        }
         boolean widgetHandled = super.mouseReleased(event);
         if (widgetHandled || (urlField != null && urlField.isFocused())) {
             return true;
         }
-        if (browser != null && event.button() == 0 && isInBrowserBounds(event.x(), event.y())) {
-            browser.sendMouseRelease(mx(event.x()), my(event.y()), event.button());
+        if (browser != null && isInBrowserBounds(event.x(), event.y())) {
+            int btn = event.button();
+            if (btn == InputConstants.MOUSE_BUTTON_LEFT
+                    || btn == InputConstants.MOUSE_BUTTON_MIDDLE
+                    || btn == InputConstants.MOUSE_BUTTON_RIGHT) {
+                browser.sendMouseRelease(
+                        mx(event.x()),
+                        my(event.y()),
+                        btn,
+                        CinemaHtmlScreen.sdlToAwtModifiers(event.modifiers())
+                );
+            }
         }
         return true;
     }
@@ -291,31 +484,76 @@ public class VideoRequestBrowser extends Screen {
         if (urlField != null && urlField.isFocused()) {
             return urlField.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
         }
-        if (browser != null && isInBrowserBounds(mouseX, mouseY)) {
-            browser.sendMouseWheel(mx(mouseX), my(mouseY), 0, (int) Math.signum(scrollY), 90);
+        if (browser != null && isInBrowserBounds(mouseX, mouseY) && (scrollY != 0.0 || scrollX != 0.0)) {
+            int mods = CinemaHtmlScreen.currentAwtModifiers();
+            long now = System.currentTimeMillis();
+            if (scrollY != 0.0) {
+                int units = wheelY.computeUnits(scrollY, now);
+                if (units != 0) {
+                    browser.sendMouseWheel(mx(mouseX), my(mouseY), mods, Math.abs(units), units > 0 ? 1 : -1);
+                }
+            }
+            if (scrollX != 0.0) {
+                int units = wheelX.computeUnits(scrollX, now);
+                if (units != 0) {
+                    browser.sendMouseWheel(mx(mouseX), my(mouseY), mods | InputEvent.SHIFT_DOWN_MASK, Math.abs(units), units > 0 ? 1 : -1);
+                }
+            }
         }
         return true;
     }
 
+    private static String normalizeOrSearchUrl(String raw) {
+        String s = raw.trim();
+        String lower = s.toLowerCase();
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return s;
+        }
+        // Heuristic: no whitespace and contains a dot (or localhost / IP:port) -> treat as URL
+        if (!s.contains(" ") && (s.contains(".") || lower.startsWith("localhost"))) {
+            return "https://" + s;
+        }
+        return "https://www.youtube.com/results?search_query=" + URLEncoder.encode(s, StandardCharsets.UTF_8);
+    }
+
     private boolean isInBrowserBounds(double x, double y) {
-        return x >= BROWSER_OFFSET && x <= width - BROWSER_OFFSET
-                && y >= BROWSER_OFFSET && y <= height - BROWSER_OFFSET;
+        return x >= browserLeft && x <= browserRight
+                && y >= browserTop && y <= browserBottom;
     }
 
-    public int vx(double x) {
-        return (int) ((x - BROWSER_OFFSET * 2) * Minecraft.getInstance().getWindow().getGuiScale());
+    public int vx(double screenW) {
+        return computeBrowserViewport(screenW, this.height)[0];
     }
 
-    public int vy(double y) {
-        return (int) ((y - BROWSER_OFFSET * 2) * Minecraft.getInstance().getWindow().getGuiScale());
+    public int vy(double screenH) {
+        return computeBrowserViewport(this.width, screenH)[1];
+    }
+
+    private int[] computeBrowserViewport(double screenW, double screenH) {
+        double scale = Minecraft.getInstance().getWindow().getGuiScale();
+        int w = Math.max(16, (int) Math.floor((screenW - margin * 2) * scale));
+        int h = Math.max(16, (int) Math.floor((screenH - margin * 2 - TOOLBAR_HEIGHT) * scale));
+        CinemaModClient modClient = CinemaModClient.getInstance();
+        boolean hwAccel = modClient != null && modClient.getVideoSettings() != null
+                && modClient.getVideoSettings().isHardwareAcceleration();
+        if (!hwAccel && (w > SW_MAX_WIDTH || h > SW_MAX_HEIGHT)) {
+            double ratio = Math.min((double) SW_MAX_WIDTH / w, (double) SW_MAX_HEIGHT / h);
+            w = Math.max(16, (int) Math.round(w * ratio));
+            h = Math.max(16, (int) Math.round(h * ratio));
+        }
+        return new int[]{w, h};
     }
 
     public int mx(double x) {
-        return (int) ((x - BROWSER_OFFSET) * Minecraft.getInstance().getWindow().getGuiScale());
+        int maxW = Math.max(1, vx(this.width));
+        int boxW = Math.max(1, browserRight - browserLeft);
+        return Math.max(0, Math.min(maxW, (int) Math.round((x - browserLeft) * maxW / (double) boxW)));
     }
 
     public int my(double y) {
-        return (int) ((y - BROWSER_OFFSET) * Minecraft.getInstance().getWindow().getGuiScale());
+        int maxH = Math.max(1, vy(this.height));
+        int boxH = Math.max(1, browserBottom - browserTop);
+        return Math.max(0, Math.min(maxH, (int) Math.round((y - browserTop) * maxH / (double) boxH)));
     }
 
     public static void registerKeyInput() {
@@ -327,9 +565,17 @@ public class VideoRequestBrowser extends Screen {
         ));
 
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
-            if (keyBinding.consumeClick()) {
-                client.gui.setScreen(new VideoRequestBrowser());
+            if (keyBinding == null) {
+                return;
             }
+            boolean clicked = false;
+            while (keyBinding.consumeClick()) {
+                clicked = true;
+            }
+            if (!clicked || client.gui.screen() != null) {
+                return;
+            }
+            client.gui.setScreen(new VideoRequestBrowser());
         });
     }
 

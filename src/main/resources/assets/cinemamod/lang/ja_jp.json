@@ -8,6 +8,7 @@
   "gui.cinemamod.queue.header": "待機中の動画 (%s)",
   "gui.cinemamod.queue.empty": "キューに動画がありません",
   "gui.cinemamod.queue.up_next": "次の動画",
+  "gui.cinemamod.queue.server_inactive": "このサーバーではCinemaMod機能が無効です。",
 
   "gui.cinemamod.v2.queue": "キュー",
   "gui.cinemamod.v2.nowplaying": "再生中",
@@ -60,6 +61,16 @@
   "gui.cinemamod.settings.audio_distance_chunk": "範囲外停止: チャンクのみ",
   "gui.cinemamod.settings.audio_distance_chunk_short": "チャンク",
   "gui.cinemamod.settings.audio_distance.hint": "指定距離を超えるかチャンクがアンロードされると音声とブラウザを即停止します。",
+  "gui.cinemamod.settings.background_playback": "バックグラウンド再生",
+  "gui.cinemamod.settings.unfocused_audio_mode": "非フォーカス音声",
+  "gui.cinemamod.settings.unfocused_mode.keep": "維持",
+  "gui.cinemamod.settings.unfocused_mode.duck": "減衰",
+  "gui.cinemamod.settings.unfocused_mode.mute": "消音",
+  "gui.cinemamod.settings.out_of_range_mode": "範囲外の動作",
+  "gui.cinemamod.settings.out_of_range.mute_keep": "消音で維持",
+  "gui.cinemamod.settings.out_of_range.keep_playing": "再生継続",
+  "gui.cinemamod.settings.out_of_range.stop": "停止",
+  "gui.cinemamod.settings.distance_attenuation": "距離による音量減衰",
   "gui.cinemamod.settings.check_updates": "更新通知",
 
   "gui.cinemamod.ui.short_btn": "テーマ",
@@ -87,6 +98,8 @@
   "gui.cinemamod.ui.channel.b": "Blue",
   "gui.cinemamod.ui.opacity_label": "背景不透明度",
   "gui.cinemamod.ui.font_label": "UIフォント",
+  "gui.cinemamod.ui.font_scale_label": "文字サイズ",
+  "gui.cinemamod.ui.loading": "CinemaMod UI を読み込み中...",
   "gui.cinemamod.ui.font.modern": "モダン (Pretendard)",
   "gui.cinemamod.ui.font.bold": "モダン太字 (SemiBold)",
   "gui.cinemamod.ui.font.large": "モダン大 (11pt)",
@@ -105,6 +118,10 @@
   "gui.cinemamod.ui.preview_light": "LIGHT GLASS",
 
   "gui.cinemamod.update.badge": "NEW %s",
+  "gui.cinemamod.update.downloading": "ダウンロード %s%%",
+  "gui.cinemamod.update.verifying": "検証中...",
+  "gui.cinemamod.update.restart_apply": "終了して更新",
+  "gui.cinemamod.update.failed_short": "更新失敗",
   "gui.cinemamod.update.chat_available": "新バージョン %s が利用可能です！(現在: %s)",
   "gui.cinemamod.update.open_link": "[ダウンロードを開く]",
 
@@ -114,5 +131,10 @@
   "gui.cinemamod.history.empty": "履歴がありません",
   "gui.cinemamod.browser.title": "動画リクエストブラウザ",
   "gui.cinemamod.browser.request": "リクエスト",
+  "gui.cinemamod.browser.back": "戻る",
+  "gui.cinemamod.browser.forward": "進む",
+  "gui.cinemamod.browser.reload": "再読み込み",
+  "gui.cinemamod.browser.home": "ホーム (YouTube)",
+  "gui.cinemamod.browser.loading": "ページを読み込み中...",
   "gui.cinemamod.browser.unavailable": "ブラウザエンジン(JCEF)が初期化されていません。"
 }

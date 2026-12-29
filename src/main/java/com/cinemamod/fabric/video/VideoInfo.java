@@ -4,6 +4,7 @@ import com.cinemamod.fabric.CinemaMod;
 import com.cinemamod.fabric.CinemaModClient;
 import com.cinemamod.fabric.buffer.FriendlyByteBufSerializable;
 import com.cinemamod.fabric.service.VideoService;
+import com.cinemamod.fabric.service.VideoServiceManager;
 import net.minecraft.network.FriendlyByteBuf;
 import org.apache.commons.lang3.time.DurationFormatUtils;
 import org.jetbrains.annotations.Nullable;
@@ -13,6 +14,7 @@ import java.util.Objects;
 public class VideoInfo implements FriendlyByteBufSerializable<VideoInfo> {
 
     private VideoService videoService;
+    private String rawServiceName;
     private String id;
     private String title;
     private String poster;
@@ -21,6 +23,7 @@ public class VideoInfo implements FriendlyByteBufSerializable<VideoInfo> {
 
     public VideoInfo(VideoService videoService, String id) {
         this.videoService = videoService;
+        this.rawServiceName = videoService != null ? videoService.getName() : null;
         this.id = id;
     }
 
@@ -29,6 +32,30 @@ public class VideoInfo implements FriendlyByteBufSerializable<VideoInfo> {
 
     public VideoService getVideoService() {
         return videoService;
+    }
+
+    @Nullable
+    public String getRawServiceName() {
+        if (rawServiceName != null) {
+            return rawServiceName;
+        }
+        return videoService != null ? videoService.getName() : null;
+    }
+
+    public boolean resolveService(@Nullable VideoServiceManager mgr) {
+        if (mgr == null) {
+            return false;
+        }
+        String serviceName = getRawServiceName();
+        if (serviceName == null || serviceName.isBlank()) {
+            return videoService != null;
+        }
+        VideoService resolved = mgr.getByName(serviceName);
+        if (resolved != null) {
+            this.videoService = resolved;
+            return true;
+        }
+        return false;
     }
 
     public String getId() {
@@ -110,11 +137,18 @@ public class VideoInfo implements FriendlyByteBufSerializable<VideoInfo> {
 
     @Override
     public VideoInfo fromBytes(FriendlyByteBuf buf) {
+        fromBytesPreservingUnresolved(buf);
+        return videoService != null ? this : null;
+    }
+
+    public VideoInfo fromBytesPreservingUnresolved(FriendlyByteBuf buf) {
         String serviceName = buf.readUtf(32767);
-        videoService = CinemaModClient.getInstance().getVideoServiceManager().getByName(serviceName);
+        rawServiceName = serviceName;
+        CinemaModClient client = CinemaModClient.getInstance();
+        VideoServiceManager mgr = client != null ? client.getVideoServiceManager() : null;
+        videoService = mgr != null ? mgr.getByName(serviceName) : null;
         if (videoService == null) {
             CinemaMod.LOGGER.warning("[CinemaMod] VideoService '" + serviceName + "'를 찾을 수 없음. SERVICES 패킷이 아직 처리되지 않았을 수 있습니다.");
-            return null;
         }
         id = buf.readUtf(32767);
         title = buf.readUtf(32767);
@@ -126,7 +160,10 @@ public class VideoInfo implements FriendlyByteBufSerializable<VideoInfo> {
 
     @Override
     public void toBytes(FriendlyByteBuf buf) {
-        buf.writeUtf(videoService.getName());
+        String serviceName = videoService != null
+                ? videoService.getName()
+                : (rawServiceName != null ? rawServiceName : "");
+        buf.writeUtf(serviceName);
         buf.writeUtf(id);
         buf.writeUtf(getTitle());
         buf.writeUtf(getPoster());

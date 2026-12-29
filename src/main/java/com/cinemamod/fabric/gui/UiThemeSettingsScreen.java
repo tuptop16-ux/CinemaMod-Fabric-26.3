@@ -63,8 +63,8 @@ public class UiThemeSettingsScreen extends Screen {
         Font font = mc.font;
         VideoSettings s = CinemaModClient.getInstance().getVideoSettings();
 
-        panelW = Math.min(480, this.width - 20);
-        panelH = Math.min(348, this.height - 14);
+        panelW = Math.max(200, Math.min(480, this.width - 16));
+        panelH = Math.max(200, Math.min(348, this.height - 14));
         panelX = (this.width - panelW) / 2;
         panelY = (this.height - panelH) / 2;
 
@@ -121,6 +121,7 @@ public class UiThemeSettingsScreen extends Screen {
                 b -> {
                     s.applyUiThemePreset("teto");
                     s.setUiFontStyle("modern");
+                    s.setUiFontScale(1.0f);
                     s.setUiCornerRadius(8);
                     s.setUiTextMode("auto");
                     s.setUiScaleWidth(1.0f);
@@ -278,29 +279,46 @@ public class UiThemeSettingsScreen extends Screen {
                 })
                 .badge(fontStyleLabel(s.getUiFontStyle()))
                 .bold(true));
+        y += 30;
+
+        // Font scale slider (75% ~ 200%, 5% step)
+        double fontScaleNorm = (s.getUiFontScale() - 0.75f) / 1.25f;
+        addRenderableWidget(new ModernSlider(
+                leftX, y, fullW, 26,
+                Component.translatable("gui.cinemamod.ui.font_scale_label"),
+                fontScaleNorm,
+                v -> Math.round((0.75f + (float) v * 1.25f) * 20f) * 5 + "%",
+                v -> s.setUiFontScale(Math.round((0.75f + (float) v * 1.25f) * 20f) / 20f)
+        ).onRelease(s::saveAsync));
         y += 32;
 
-        // Corner radius & Width scale sliders
+        // Corner radius & Width scale sliders (VideoSettings bounds)
+        int minRadius = VideoSettings.MIN_CORNER_RADIUS;
+        int maxRadius = VideoSettings.MAX_CORNER_RADIUS;
+        double radiusSpan = Math.max(1.0, maxRadius - minRadius);
         addRenderableWidget(new ModernSlider(
-                leftX, y, halfW, 28,
+                leftX, y, halfW, 26,
                 Component.translatable("gui.cinemamod.ui.corner_radius"),
-                s.getUiCornerRadius() / 12.0,
-                v -> Math.round(v * 12) + "px",
-                v -> s.setUiCornerRadius((int) Math.round(v * 12))
+                (s.getUiCornerRadius() - minRadius) / radiusSpan,
+                v -> Math.round(minRadius + v * radiusSpan) + "px",
+                v -> s.setUiCornerRadius((int) Math.round(minRadius + v * radiusSpan))
         ).onRelease(s::saveAsync));
 
-        double scaleNorm = (s.getUiScaleWidth() - 0.85f) / 0.30f;
+        float minScale = VideoSettings.MIN_SCALE_WIDTH;
+        float maxScale = VideoSettings.MAX_SCALE_WIDTH;
+        float scaleSpan = Math.max(0.01f, maxScale - minScale);
+        double scaleNorm = (s.getUiScaleWidth() - minScale) / scaleSpan;
         addRenderableWidget(new ModernSlider(
-                leftX + halfW + gap, y, halfW, 28,
+                leftX + halfW + gap, y, halfW, 26,
                 Component.translatable("gui.cinemamod.ui.scale_width"),
                 scaleNorm,
-                v -> Math.round((0.85f + (float) v * 0.30f) * 100f) + "%",
-                v -> s.setUiScaleWidth(0.85f + (float) v * 0.30f)
+                v -> Math.round((minScale + (float) v * scaleSpan) * 100f) + "%",
+                v -> s.setUiScaleWidth(minScale + (float) v * scaleSpan)
         ).onRelease(s::saveAsync));
-        y += 36;
+        y += 32;
 
         // Layout toggles
-        addRenderableWidget(new ModernToggle(leftX, y, halfW, 22,
+        addRenderableWidget(new ModernToggle(leftX, y, halfW, 20,
                 Component.translatable("gui.cinemamod.ui.show_now_playing"),
                 s.isUiShowNowPlaying(),
                 val -> {
@@ -308,16 +326,16 @@ public class UiThemeSettingsScreen extends Screen {
                     s.saveAsync();
                 }));
 
-        addRenderableWidget(new ModernToggle(leftX + halfW + gap, y, halfW, 22,
+        addRenderableWidget(new ModernToggle(leftX + halfW + gap, y, halfW, 20,
                 Component.translatable("gui.cinemamod.ui.compact_mode"),
                 s.isUiCompactMode(),
                 val -> {
                     s.setUiCompactMode(val);
                     s.saveAsync();
                 }));
-        y += 28;
+        y += 25;
 
-        addRenderableWidget(new ModernToggle(leftX, y, halfW, 22,
+        addRenderableWidget(new ModernToggle(leftX, y, halfW, 20,
                 Component.translatable("gui.cinemamod.ui.accent_bar"),
                 s.isUiAccentBar(),
                 val -> {
@@ -325,7 +343,7 @@ public class UiThemeSettingsScreen extends Screen {
                     s.saveAsync();
                 }));
 
-        addRenderableWidget(new ModernButton(leftX + halfW + gap, y, halfW, 22,
+        addRenderableWidget(new ModernButton(leftX + halfW + gap, y, halfW, 20,
                 Component.translatable("gui.cinemamod.ui.reset_position"),
                 b -> {
                     s.setUiOffsetX(0);

@@ -34,6 +34,9 @@ dependencies {
     include "org.jetbrains.intellij.deps.jcef:jcef:${project.jcef_version}"
 
     compileOnly "com.terraformersmc:modmenu:22.0.0-rc.1"
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 processResources {
@@ -50,6 +53,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
     sourceCompatibility = JavaVersion.VERSION_25
     targetCompatibility = JavaVersion.VERSION_25
     withSourcesJar()
@@ -61,4 +67,63 @@ jar {
     from("${rootProject.projectDir}/LICENSE") {
         rename { "${it}_${project.archives_base_name}" }
     }
+}
+
+def baseModJarTask = tasks.findByName('remapJar') != null ? tasks.named('remapJar') : tasks.named('jar')
+
+tasks.register('packageWindowsFatJar', Zip) {
+    group = 'distribution'
+    description = 'Packages the compiled Fabric JAR with bundled Windows amd64 CEF 150 natives.'
+    dependsOn(baseModJarTask)
+
+    archiveBaseName.set('cinemamod')
+    archiveVersion.set(provider { project.mod_version.toString() })
+    archiveClassifier.set('windows_amd64')
+    archiveExtension.set('jar')
+    destinationDirectory.set(layout.buildDirectory.dir('libs'))
+    zip64 = true
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    def resolveCefJar = {
+        def prop = providers.gradleProperty('cefSourceJar').orNull
+        if (prop) {
+            def f = file(prop)
+            if (f.isFile()) return f
+            throw new GradleException("Configured cefSourceJar not found: ${f}")
+        }
+        def appData = System.getenv('APPDATA')
+        def candidates = []
+        if (appData) {
+            candidates << new File(appData, 'ModrinthApp/profiles/Fabric 26.3.1/mods/cinemamod-26.3.4-windows_amd64.jar')
+            candidates << new File(appData, 'ModrinthApp/profiles/Fabric 26.3/mods/cinemamod-26.3.4-windows_amd64.jar')
+        }
+        candidates << file('D:/다운로드/cinemamod-26.3.4-windows_amd64.jar')
+        def found = candidates.find { it.isFile() }
+        if (found == null) {
+            throw new GradleException("Could not find Windows CEF source JAR. Checked: ${candidates}. Pass -PcefSourceJar=<path>.")
+        }
+        return found
+    }
+
+    from(baseModJarTask.map { zipTree(it.archiveFile.get().asFile) })
+    from(provider { zipTree(resolveCefJar()) }) {
+        include 'cef/**'
+    }
+}
+
+test {
+    useJUnitPlatform()
+}
+
+tasks.register('jcefStressTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs real headless JCEF 150 Chromium OSR background stress harness.'
+    dependsOn(tasks.named('testClasses'))
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.cinemamod.fabric.stress.JcefBackgroundStressHarness'
+    def defaultJcefDir = 'C:/Users/김엄준식/AppData/Roaming/ModrinthApp/profiles/Fabric 26.3/mods/cinemamod-libraries'
+    systemProperty 'jcef.path', (providers.gradleProperty('jcefPath').orNull ?: defaultJcefDir)
+    systemProperty 'java.awt.headless', 'false'
+    systemProperty 'cinemamod.stress.outDir', 'C:/Users/김엄준식/.gemini/antigravity/brain/61a16e8b-065c-45ee-ac66-f0f498aa526e/scratch'
+    jvmArgs '--enable-native-access=ALL-UNNAMED', '-Xmx2G'
 }

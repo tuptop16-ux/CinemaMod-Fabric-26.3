@@ -8,6 +8,7 @@
   "gui.cinemamod.queue.header": "대기 중인 영상 (%s)",
   "gui.cinemamod.queue.empty": "대기 중인 영상이 없습니다",
   "gui.cinemamod.queue.up_next": "다음 영상",
+  "gui.cinemamod.queue.server_inactive": "CinemaMod 서버 기능이 비활성화되어 있습니다.",
 
   "gui.cinemamod.v2.queue": "대기열",
   "gui.cinemamod.v2.nowplaying": "재생 중",
@@ -60,6 +61,16 @@
   "gui.cinemamod.settings.audio_distance_chunk": "이탈 자동종료: 청크만",
   "gui.cinemamod.settings.audio_distance_chunk_short": "청크만",
   "gui.cinemamod.settings.audio_distance.hint": "스크린에서 이 거리 이상 멀어지거나 청크가 언로드되면 브라우저와 소리를 즉시 종료합니다.",
+  "gui.cinemamod.settings.background_playback": "백그라운드 재생 유지",
+  "gui.cinemamod.settings.unfocused_audio_mode": "창 비활성 오디오",
+  "gui.cinemamod.settings.unfocused_mode.keep": "유지",
+  "gui.cinemamod.settings.unfocused_mode.duck": "감쇠",
+  "gui.cinemamod.settings.unfocused_mode.mute": "음소거",
+  "gui.cinemamod.settings.out_of_range_mode": "거리 이탈 동작",
+  "gui.cinemamod.settings.out_of_range.mute_keep": "음소거 유지",
+  "gui.cinemamod.settings.out_of_range.keep_playing": "계속 재생",
+  "gui.cinemamod.settings.out_of_range.stop": "종료",
+  "gui.cinemamod.settings.distance_attenuation": "거리 음량 감쇠",
   "gui.cinemamod.settings.check_updates": "업데이트 알림",
 
   "gui.cinemamod.ui.short_btn": "꾸미기",
@@ -87,6 +98,8 @@
   "gui.cinemamod.ui.channel.b": "Blue",
   "gui.cinemamod.ui.opacity_label": "배경 불투명도",
   "gui.cinemamod.ui.font_label": "UI 폰트 스타일",
+  "gui.cinemamod.ui.font_scale_label": "글씨 크기",
+  "gui.cinemamod.ui.loading": "CinemaMod UI 불러오는 중...",
   "gui.cinemamod.ui.font.modern": "모던 (Pretendard)",
   "gui.cinemamod.ui.font.bold": "모던 볼드 (SemiBold)",
   "gui.cinemamod.ui.font.large": "모던 크게 (11pt)",
@@ -105,6 +118,10 @@
   "gui.cinemamod.ui.preview_light": "LIGHT GLASS",
 
   "gui.cinemamod.update.badge": "NEW %s",
+  "gui.cinemamod.update.downloading": "다운로드 %s%%",
+  "gui.cinemamod.update.verifying": "검증 중...",
+  "gui.cinemamod.update.restart_apply": "종료 후 교체",
+  "gui.cinemamod.update.failed_short": "업데이트 실패",
   "gui.cinemamod.update.chat_available": "새 버전 %s 이(가) 출시되었습니다! (현재: %s)",
   "gui.cinemamod.update.open_link": "[다운로드 열기]",
 
@@ -114,5 +131,10 @@
   "gui.cinemamod.history.empty": "시청 기록이 없습니다",
   "gui.cinemamod.browser.title": "영상 요청 브라우저",
   "gui.cinemamod.browser.request": "영상 요청",
+  "gui.cinemamod.browser.back": "뒤로",
+  "gui.cinemamod.browser.forward": "앞으로",
+  "gui.cinemamod.browser.reload": "새로고침",
+  "gui.cinemamod.browser.home": "홈 (YouTube)",
+  "gui.cinemamod.browser.loading": "페이지를 불러오는 중...",
   "gui.cinemamod.browser.unavailable": "브라우저 엔진(JCEF)이 초기화되지 않았습니다."
 }

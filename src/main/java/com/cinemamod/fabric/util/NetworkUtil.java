@@ -3,13 +3,13 @@ package com.cinemamod.fabric.util;
 import com.cinemamod.fabric.CinemaMod;
 import com.cinemamod.fabric.CinemaModClient;
 import com.cinemamod.fabric.VideoSettings;
-import com.cinemamod.fabric.gui.VideoHistoryScreen;
+import com.cinemamod.fabric.gui.CinemaUiManager;
 import com.cinemamod.fabric.gui.VideoQueueScreen;
-import com.cinemamod.fabric.gui.VideoSettingsScreen;
 import com.cinemamod.fabric.screen.PreviewScreen;
 import com.cinemamod.fabric.screen.PreviewScreenManager;
 import com.cinemamod.fabric.screen.Screen;
 import com.cinemamod.fabric.service.VideoService;
+import com.cinemamod.fabric.service.VideoServiceManager;
 import com.cinemamod.fabric.video.Video;
 import com.cinemamod.fabric.video.VideoInfo;
 import com.cinemamod.fabric.video.list.VideoList;
@@ -18,21 +18,249 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.impl.networking.RegistrationPayload;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class NetworkUtil {
 
+    private static final long PENDING_LOAD_TTL_MS = 30_000L;
+    private static final long RE_REGISTER_COOLDOWN_MS = 4000L;
+    private static final List<Identifier> SYNC_TRIGGER_CHANNELS = List.of(
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "services"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "screens"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "load_screen")
+    );
+    private static final List<Identifier> ALL_S2C_CHANNELS = List.of(
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "services"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "screens"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "load_screen"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "unload_screen"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "update_preview_screen"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "open_settings_screen"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "open_history_screen"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "open_playlists_screen"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "video_list_history_split"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "video_list_playlist_split"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "video_queue_state"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "set_volume"),
+            Identifier.fromNamespaceAndPath(CinemaMod.MODID, "set_ambient")
+    );
+
+    public static List<Identifier> getAllS2CChannels() {
+        return ALL_S2C_CHANNELS;
+    }
+
+    public static RegistrationPayload buildEarlyRegisterPayload() {
+        return new RegistrationPayload(RegistrationPayload.REGISTER, ALL_S2C_CHANNELS);
+    }
+
+    public static void sendEarlyChannelRegistration(ClientPacketListener listener) {
+        if (listener == null) {
+            return;
+        }
+        try {
+            listener.send(new ServerboundCustomPayloadPacket(buildEarlyRegisterPayload()));
+            CinemaMod.LOGGER.info("[CinemaMod] Sent early PLAY minecraft:register for "
+                    + ALL_S2C_CHANNELS.size() + " channels (before world/shader load)");
+        } catch (Throwable t) {
+            CinemaMod.LOGGER.warning("[CinemaMod] Failed to send early PLAY minecraft:register: " + t.getMessage());
+        }
+    }
+    private static final Map<BlockPos, PendingLoad> PENDING_LOADS = new ConcurrentHashMap<>();
+    private static volatile int pendingReRegisterTicks = -1;
+    private static volatile long lastReRegisterMs = 0L;
+
+    private record PendingLoad(Video video, long createdAtMs) {}
+
     private NetworkUtil() {}
+
+    public static void clearPendingLoads() {
+        PENDING_LOADS.clear();
+        resetChannelReRegistration();
+    }
+
+    public static void resetChannelReRegistration() {
+        pendingReRegisterTicks = -1;
+        lastReRegisterMs = 0L;
+    }
+
+    public static void requestChannelReRegistration(boolean force) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getConnection() == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!force && (pendingReRegisterTicks > 0 || (now - lastReRegisterMs) < RE_REGISTER_COOLDOWN_MS)) {
+            return;
+        }
+        try {
+            mc.getConnection().send(new ServerboundCustomPayloadPacket(
+                    new RegistrationPayload(RegistrationPayload.UNREGISTER, SYNC_TRIGGER_CHANNELS)));
+            lastReRegisterMs = now;
+            pendingReRegisterTicks = 2;
+            CinemaMod.LOGGER.info("[CinemaMod] Triggering plugin channel re-registration (UNREGISTER -> REGISTER) for screen sync");
+        } catch (Throwable t) {
+            CinemaMod.LOGGER.warning("[CinemaMod] Failed to send channel UNREGISTER payload: " + t.getMessage());
+        }
+    }
+
+    public static void tickChannelReRegistration(Minecraft mc) {
+        if (pendingReRegisterTicks <= 0) {
+            return;
+        }
+        pendingReRegisterTicks--;
+        if (pendingReRegisterTicks == 0) {
+            pendingReRegisterTicks = -1;
+            if (mc != null && mc.getConnection() != null) {
+                try {
+                    mc.getConnection().send(new ServerboundCustomPayloadPacket(
+                            new RegistrationPayload(RegistrationPayload.REGISTER, SYNC_TRIGGER_CHANNELS)));
+                    CinemaMod.LOGGER.info("[CinemaMod] Sent plugin channel REGISTER payload for screen sync");
+                } catch (Throwable t) {
+                    CinemaMod.LOGGER.warning("[CinemaMod] Failed to send channel REGISTER payload: " + t.getMessage());
+                }
+            }
+        }
+    }
+
+    public static boolean hasPendingLoads() {
+        pruneExpiredPendingLoads(System.currentTimeMillis());
+        return !PENDING_LOADS.isEmpty();
+    }
+
+    public static int getPendingLoadCount() {
+        pruneExpiredPendingLoads(System.currentTimeMillis());
+        return PENDING_LOADS.size();
+    }
+
+    public static long getOldestPendingLoadAgeMs(long nowMs) {
+        pruneExpiredPendingLoads(nowMs);
+        long oldest = Long.MAX_VALUE;
+        for (PendingLoad pl : PENDING_LOADS.values()) {
+            if (pl.createdAtMs() < oldest) {
+                oldest = pl.createdAtMs();
+            }
+        }
+        return oldest == Long.MAX_VALUE ? -1L : Math.max(0L, nowMs - oldest);
+    }
+
+    public static void enqueuePendingLoad(BlockPos pos, Video video, long createdAtMs) {
+        if (pos == null || video == null) {
+            return;
+        }
+        pruneExpiredPendingLoads(createdAtMs);
+        PENDING_LOADS.put(pos, new PendingLoad(video, createdAtMs));
+    }
+
+    public static boolean tryHydratePendingLoadsFromCache(CinemaModClient cd, String host) {
+        return tryHydratePendingLoadsFromCache(cd, ServerSyncCache.loadForHost(host), host);
+    }
+
+    public static boolean tryHydratePendingLoadsFromCache(CinemaModClient cd, Path cachePath, String host) {
+        return tryHydratePendingLoadsFromCache(cd, ServerSyncCache.loadForHost(cachePath, host), host);
+    }
+
+    static boolean tryHydratePendingLoadsFromCache(CinemaModClient cd, ServerSyncCache.CachedServerSync cached, String host) {
+        if (PENDING_LOADS.isEmpty() || cd == null || cd.hasReceivedScreens()) {
+            return false;
+        }
+        pruneExpiredPendingLoads(System.currentTimeMillis());
+        if (PENDING_LOADS.isEmpty() || cached == null || cached.safeScreens().isEmpty()) {
+            return false;
+        }
+        boolean anyPosMatched = false;
+        for (ServerSyncCache.CachedScreen cs : cached.safeScreens()) {
+            if (cs != null && cs.isValid() && PENDING_LOADS.containsKey(new BlockPos(cs.x(), cs.y(), cs.z()))) {
+                anyPosMatched = true;
+                break;
+            }
+        }
+        if (!anyPosMatched) {
+            return false;
+        }
+        if (cd.getVideoServiceManager() != null) {
+            for (ServerSyncCache.CachedService svc : cached.safeServices()) {
+                if (svc != null && svc.name() != null && !cd.getVideoServiceManager().isRegistered(svc.name())) {
+                    cd.getVideoServiceManager().register(svc.toVideoService());
+                }
+            }
+        }
+        int hydratedCount = 0;
+        if (cd.getScreenManager() != null) {
+            for (ServerSyncCache.CachedScreen cs : cached.safeScreens()) {
+                if (cs == null || !cs.isValid()) {
+                    continue;
+                }
+                BlockPos pos = new BlockPos(cs.x(), cs.y(), cs.z());
+                if (cd.getScreenManager().getScreen(pos) == null) {
+                    cd.getScreenManager().registerScreen(cs.toScreen());
+                    hydratedCount++;
+                }
+            }
+        }
+        drainPendingLoads(cd);
+        CinemaUiManager.notifyStateChanged();
+        CinemaMod.LOGGER.info("[CinemaMod] Hydrated " + hydratedCount + " cached screens for host '"
+                + host + "' to unblock pending LOAD_SCREEN");
+        return true;
+    }
+
+    private static void pruneExpiredPendingLoads(long nowMs) {
+        Iterator<Map.Entry<BlockPos, PendingLoad>> it = PENDING_LOADS.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<BlockPos, PendingLoad> entry = it.next();
+            if (nowMs - entry.getValue().createdAtMs() > PENDING_LOAD_TTL_MS) {
+                it.remove();
+            }
+        }
+    }
+
+    private static void drainPendingLoads(CinemaModClient cd) {
+        if (PENDING_LOADS.isEmpty() || cd == null) {
+            return;
+        }
+        long nowMs = System.currentTimeMillis();
+        pruneExpiredPendingLoads(nowMs);
+        Iterator<Map.Entry<BlockPos, PendingLoad>> it = PENDING_LOADS.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<BlockPos, PendingLoad> entry = it.next();
+            Video video = entry.getValue().video();
+            VideoInfo info = video != null ? video.getVideoInfo() : null;
+            if (info == null) {
+                it.remove();
+                continue;
+            }
+            info.resolveService(cd.getVideoServiceManager());
+            if (info.getVideoService() == null) {
+                // Keep waiting until SERVICES registers this custom VideoService
+                continue;
+            }
+            Screen screen = cd.getScreenManager() != null ? cd.getScreenManager().getScreen(entry.getKey()) : null;
+            if (screen != null) {
+                it.remove();
+                CinemaMod.LOGGER.info("[CinemaMod] Applying queued LOAD_SCREEN on " + entry.getKey()
+                        + ": " + info.getTitle() + " (" + info.getId() + ")");
+                OwnedVideoTracker.onScreenVideoLoaded(info);
+                screen.loadVideo(video);
+            }
+        }
+    }
 
     public record RawPayload(CustomPacketPayload.Type<RawPayload> payloadType, byte[] data)
             implements CustomPacketPayload {
@@ -125,13 +353,23 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_SERVICES, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         int length = buf.readInt();
                         for (int i = 0; i < length; i++) {
                             cd.getVideoServiceManager().register(new VideoService().fromBytes(buf));
                         }
+                        cd.onServicesPacketReceived(length);
+                        ServerSyncCache.saveServicesAsync(
+                                VideoServiceManager.resolveServerHost(),
+                                cd.getVideoServiceManager().getRegisteredServices());
                         CinemaMod.LOGGER.info("[CinemaMod] Received SERVICES packet (" + length + " services)");
+                        drainPendingLoads(cd);
+                        if (cd.getScreenManager() != null) {
+                            cd.getScreenManager().upgradeFallbackVideos(cd.getVideoServiceManager());
+                        }
+                        CinemaUiManager.notifyStateChanged();
                     } finally {
                         buf.release();
                     }
@@ -140,6 +378,7 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_SCREENS, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         int length = buf.readInt();
@@ -148,7 +387,11 @@ public final class NetworkUtil {
                             screens.add(new Screen().fromBytes(buf));
                         }
                         cd.getScreenManager().syncScreens(screens);
+                        cd.onScreensPacketReceived(length);
+                        ServerSyncCache.saveScreensAsync(VideoServiceManager.resolveServerHost(), screens);
                         CinemaMod.LOGGER.info("[CinemaMod] Received SCREENS packet (" + length + " screens)");
+                        drainPendingLoads(cd);
+                        CinemaUiManager.notifyStateChanged();
                     } finally {
                         buf.release();
                     }
@@ -161,23 +404,34 @@ public final class NetworkUtil {
                         return;
                     }
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         BlockPos pos = new BlockPos(buf.readInt(), buf.readInt(), buf.readInt());
+                        VideoInfo videoInfo = new VideoInfo().fromBytesPreservingUnresolved(buf);
+                        long startedAt = buf.readLong();
+                        Video video = new Video(videoInfo, startedAt);
                         Screen screen = cd.getScreenManager().getScreen(pos);
-                        if (screen == null) {
-                            CinemaMod.LOGGER.warning("[CinemaMod] LOAD_SCREEN 대상 스크린을 찾을 수 없음: " + pos);
+                        if (videoInfo.getVideoService() == null || screen == null) {
+                            long nowMs = System.currentTimeMillis();
+                            pruneExpiredPendingLoads(nowMs);
+                            PENDING_LOADS.put(pos, new PendingLoad(video, nowMs));
+                            if (videoInfo.getVideoService() == null) {
+                                CinemaMod.LOGGER.warning("[CinemaMod] LOAD_SCREEN 서비스 미등록('"
+                                        + videoInfo.getRawServiceName() + "') — SERVICES 대기 큐에 보관: " + pos);
+                            } else {
+                                CinemaMod.LOGGER.warning("[CinemaMod] LOAD_SCREEN 대상 스크린을 대기 큐에 보관: " + pos);
+                            }
+                            cd.resyncScreensIfNeeded();
+                            CinemaUiManager.notifyStateChanged();
                             return;
                         }
-                        Video video = new Video().fromBytes(buf);
-                        if (video == null) {
-                            CinemaMod.LOGGER.warning("[CinemaMod] loadVideo 실패: video 파싱 오류");
-                            return;
-                        }
+                        PENDING_LOADS.remove(pos);
                         CinemaMod.LOGGER.info("[CinemaMod] Loading video on screen " + pos + ": "
-                                + video.getVideoInfo().getTitle() + " (" + video.getVideoInfo().getId() + ")");
-                        OwnedVideoTracker.onScreenVideoLoaded(video.getVideoInfo());
+                                + videoInfo.getTitle() + " (" + videoInfo.getId() + ")");
+                        OwnedVideoTracker.onScreenVideoLoaded(videoInfo);
                         screen.loadVideo(video);
+                        CinemaUiManager.notifyStateChanged();
                     } finally {
                         buf.release();
                     }
@@ -186,12 +440,15 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_UNLOAD_SCREEN, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         BlockPos pos = new BlockPos(buf.readInt(), buf.readInt(), buf.readInt());
+                        PENDING_LOADS.remove(pos);
                         Screen screen = cd.getScreenManager().getScreen(pos);
                         if (screen != null) {
                             screen.closeBrowser();
+                            CinemaUiManager.notifyStateChanged();
                         }
                     } finally {
                         buf.release();
@@ -201,11 +458,12 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_UPDATE_PREVIEW_SCREEN, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         PreviewScreenManager manager = cd.getPreviewScreenManager();
                         PreviewScreen previewScreen = new PreviewScreen().fromBytes(buf);
-                        VideoInfo videoInfo = buf.readBoolean() ? new VideoInfo().fromBytes(buf) : null;
+                        VideoInfo videoInfo = buf.readBoolean() ? new VideoInfo().fromBytesPreservingUnresolved(buf) : null;
                         previewScreen.setVideoInfo(videoInfo);
                         PreviewScreen existing = manager.getPreviewScreen(previewScreen.getBlockPos());
                         if (existing == null) {
@@ -219,10 +477,18 @@ public final class NetworkUtil {
                 }));
 
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_OPEN_SETTINGS_SCREEN, (payload, context) ->
-                context.client().execute(() -> context.client().gui.setScreen(new VideoSettingsScreen())));
+                context.client().execute(() -> {
+                    CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
+                    CinemaUiManager.openSettings(null);
+                }));
 
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_OPEN_HISTORY_SCREEN, (payload, context) ->
-                context.client().execute(() -> context.client().gui.setScreen(new VideoHistoryScreen())));
+                context.client().execute(() -> {
+                    CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
+                    CinemaUiManager.openHistory(null);
+                }));
 
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_OPEN_PLAYLISTS_SCREEN, (payload, context) -> {
             // Reserved for future playlist UI
@@ -231,6 +497,7 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_VIDEO_LIST_HISTORY_SPLIT, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         List<VideoListEntry> entries = new ArrayList<>();
@@ -242,6 +509,7 @@ public final class NetworkUtil {
                             }
                         }
                         cd.getVideoListManager().getHistory().merge(new VideoList(entries));
+                        CinemaUiManager.notifyStateChanged();
                     } finally {
                         buf.release();
                     }
@@ -254,6 +522,7 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_VIDEO_QUEUE_STATE, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         cd.getVideoQueue().fromBytes(buf);
@@ -265,6 +534,7 @@ public final class NetworkUtil {
                         if (context.client().gui.screen() instanceof VideoQueueScreen videoQueueScreen && videoQueueScreen.videoQueueWidget != null) {
                             videoQueueScreen.videoQueueWidget.update();
                         }
+                        CinemaUiManager.notifyStateChanged();
                     } finally {
                         buf.release();
                     }
@@ -273,6 +543,7 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_SET_VOLUME, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         float vol = Math.max(0.0f, Math.min(1.0f, buf.readFloat()));
@@ -283,6 +554,7 @@ public final class NetworkUtil {
                                 screen.applySavedVolume();
                             }
                         }
+                        CinemaUiManager.notifyStateChanged();
                     } finally {
                         buf.release();
                     }
@@ -291,6 +563,7 @@ public final class NetworkUtil {
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL_SET_AMBIENT, (payload, context) ->
                 context.client().execute(() -> {
                     CinemaModClient cd = CinemaModClient.getInstance();
+                    if (cd != null) cd.markCinemaPacketSeen();
                     FriendlyByteBuf buf = payload.toFriendlyBuf();
                     try {
                         if (cd == null || cd.getVideoSettings() == null || !buf.isReadable()) {
@@ -328,6 +601,7 @@ public final class NetworkUtil {
                             }
                         }
                         settings.saveAsync();
+                        CinemaUiManager.notifyStateChanged();
                         Minecraft mc = Minecraft.getInstance();
                         if (mc != null && mc.player != null) {
                             mc.player.sendSystemMessage(feedback);

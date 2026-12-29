@@ -17,10 +17,17 @@ import java.util.regex.Pattern;
  */
 public final class OwnedVideoTracker {
 
-    private static final long SELF_REQUEST_WINDOW_MS = 15_000L;
+    private static final long SELF_REQUEST_WINDOW_MS = 8_000L;
     private static final Pattern YT_ID_PATTERN = Pattern.compile(
             "(?:youtube\\.com/(?:watch\\?[^\\s]*?v=|shorts/|live/|embed/)|youtu\\.be/)([A-Za-z0-9_-]{11})"
     );
+    private static final Pattern TWITCH_VIDEO_PATTERN = Pattern.compile(
+            "twitch\\.tv/videos/(\\d+)", Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern TWITCH_CHANNEL_PATTERN = Pattern.compile(
+            "twitch\\.tv/([A-Za-z0-9_]+)(?:[/?#]|$)", Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern BARE_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
 
     private static final Set<String> OWNED_IDS = ConcurrentHashMap.newKeySet();
     private static volatile long lastSelfRequestAtMs = 0L;
@@ -66,12 +73,38 @@ public final class OwnedVideoTracker {
             return;
         }
         lastSelfRequestAtMs = System.currentTimeMillis();
-        Matcher m = YT_ID_PATTERN.matcher(urlOrArg);
-        if (m.find()) {
-            markOwnedId(m.group(1));
+        String trimmed = urlOrArg.trim();
+
+        Matcher yt = YT_ID_PATTERN.matcher(trimmed);
+        if (yt.find()) {
+            markOwnedId(yt.group(1));
+            return;
         }
-        // Also remember raw URL in case of direct FILE/HLS/Twitch links
-        markOwnedId(urlOrArg.trim());
+
+        Matcher twVideo = TWITCH_VIDEO_PATTERN.matcher(trimmed);
+        if (twVideo.find()) {
+            markOwnedId(twVideo.group(1));
+            return;
+        }
+
+        Matcher twChannel = TWITCH_CHANNEL_PATTERN.matcher(trimmed);
+        if (twChannel.find()) {
+            markOwnedId(twChannel.group(1));
+            return;
+        }
+
+        if (BARE_ID_PATTERN.matcher(trimmed).matches()) {
+            markOwnedId(trimmed);
+            return;
+        }
+
+        // Direct FILE / HLS URLs use the normalized URL as the VideoInfo id
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if ((lower.startsWith("http://") || lower.startsWith("https://")) && !trimmed.contains(" ")) {
+            int hash = trimmed.indexOf('#');
+            String normalizedUrl = hash >= 0 ? trimmed.substring(0, hash) : trimmed;
+            markOwnedId(normalizedUrl);
+        }
     }
 
     /**
