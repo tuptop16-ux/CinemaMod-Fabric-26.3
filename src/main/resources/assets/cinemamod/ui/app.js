@@ -60,7 +60,8 @@
       sec_background: '백그라운드 재생',
       bg_playback_label: '백그라운드 재생 유지',
       bg_playback_hint: '화면을 보지 않거나 창이 가려져도 재생 상태를 유지합니다.',
-      unfocused_mode_label: '창 비활성 오디오',
+      unfocused_mode_label: '최소화 / Alt-Tab 오디오',
+      unfocused_mode_hint: '창을 최소화하거나 다른 창으로 전환해도 노래/영상을 계속 듣습니다.',
       unfocused_mode_keep: '유지',
       unfocused_mode_attenuate: '감쇠',
       unfocused_mode_duck: '감쇠',
@@ -206,7 +207,8 @@
       sec_background: 'Background Playback',
       bg_playback_label: 'Keep Playing in Background',
       bg_playback_hint: 'Keeps playback alive when unfocused or obscured.',
-      unfocused_mode_label: 'Unfocused Audio',
+      unfocused_mode_label: 'Minimized / Alt-Tab Audio',
+      unfocused_mode_hint: 'Controls audio when the game window is minimized or unfocused.',
       unfocused_mode_keep: 'Keep',
       unfocused_mode_attenuate: 'Attenuate',
       unfocused_mode_duck: 'Duck',
@@ -352,7 +354,8 @@
       sec_background: 'バックグラウンド再生',
       bg_playback_label: 'バックグラウンド再生維持',
       bg_playback_hint: '画面から離れても再生状態を維持します。',
-      unfocused_mode_label: '非フォーカス音声',
+      unfocused_mode_label: '最小化 / 非アクティブ時の音声',
+      unfocused_mode_hint: 'ウィンドウ最小化や他ウィンドウ切替時の音声動作',
       unfocused_mode_keep: '維持',
       unfocused_mode_attenuate: '減衰',
       unfocused_mode_duck: '減衰',
@@ -496,7 +499,8 @@
       sec_background: '后台播放',
       bg_playback_label: '保持后台播放',
       bg_playback_hint: '窗口失焦或离开屏幕时保持播放状态。',
-      unfocused_mode_label: '失焦音频模式',
+      unfocused_mode_label: '最小化 / 切窗音频',
+      unfocused_mode_hint: '窗口最小化或切换窗口时的音频行为',
       unfocused_mode_keep: '保持',
       unfocused_mode_attenuate: '降低',
       unfocused_mode_duck: '降低',
@@ -1853,7 +1857,6 @@
           </div>
 
           ${renderToggleRow('subtitlesEnabled', t('cc_label'), '', s.subtitlesEnabled)}
-          ${renderToggleRow('muteWhenAltTabbed', t('alt_tab_label'), '', s.muteWhenAltTabbed)}
           ${renderToggleRow('hideCrosshair', t('crosshair_label'), '', s.hideCrosshair)}
         </div>
       </div>
@@ -1906,7 +1909,10 @@
           ${renderToggleRow('distanceAudioAttenuation', t('distance_atten_label'), '', s.distanceAudioAttenuation !== false)}
 
           <div class="control-stack">
-            <span class="control-label">${escapeHtml(t('unfocused_mode_label'))}</span>
+            <div class="control-label-wrap">
+              <span class="control-label">${escapeHtml(t('unfocused_mode_label'))}</span>
+              <span class="control-hint">${escapeHtml(t('unfocused_mode_hint'))}</span>
+            </div>
             <div class="seg-group">
               ${unfocusedModes.map(m => `
                 <button type="button" class="seg-btn ${String(s.unfocusedAudioMode || 'keep').toLowerCase() === m ? 'is-active' : ''}"
@@ -2850,12 +2856,28 @@
         state.settings[key] = nextVal;
         tog.classList.toggle('is-on', nextVal);
         tog.setAttribute('aria-checked', String(nextVal));
+        const prevUnfocused = state.settings.unfocusedAudioMode;
+        const prevAltMute = state.settings.muteWhenAltTabbed;
+        if (key === 'backgroundPlayback' && nextVal && String(state.settings.unfocusedAudioMode || '').toLowerCase() === 'mute') {
+          state.settings.unfocusedAudioMode = 'keep';
+          state.settings.muteWhenAltTabbed = false;
+          document.querySelectorAll('[data-setting-val="unfocusedAudioMode"]').forEach(b => {
+            b.classList.toggle('is-active', b.dataset.val === 'keep');
+          });
+        }
         if (key.startsWith('ui')) applyTheme();
         syncChrome();
         rpcSafe('setSetting', { key, value: nextVal, save: true }, () => {
           state.settings[key] = prevVal;
+          state.settings.unfocusedAudioMode = prevUnfocused;
+          state.settings.muteWhenAltTabbed = prevAltMute;
           tog.classList.toggle('is-on', prevVal);
           tog.setAttribute('aria-checked', String(prevVal));
+          if (key === 'backgroundPlayback') {
+            document.querySelectorAll('[data-setting-val="unfocusedAudioMode"]').forEach(b => {
+              b.classList.toggle('is-active', b.dataset.val === String(prevUnfocused || 'keep').toLowerCase());
+            });
+          }
           if (key.startsWith('ui')) applyTheme();
           syncChrome();
         });
@@ -3415,7 +3437,7 @@
       ],
       settings: {
         volume: 0.62,
-        muteWhenAltTabbed: true,
+        muteWhenAltTabbed: false,
         hideCrosshair: true,
         browserResolution: 1080,
         browserRefreshRate: 60,
@@ -3429,7 +3451,7 @@
         browserLanguage: 'ko-KR',
         maxAudioDistance: 64,
         backgroundPlayback: true,
-        unfocusedAudioMode: 'duck',
+        unfocusedAudioMode: 'keep',
         unfocusedVolumeScale: 0.35,
         outOfRangeMode: 'mute_keep',
         distanceAudioAttenuation: true,
@@ -3469,8 +3491,8 @@
         audioDistances: [0, 32, 48, 64, 96, 128],
         browserLanguages: ['ko-KR', 'en-US', 'ja-JP', 'zh-CN', 'zh-TW', 'de-DE', 'es-ES', 'fr-FR', 'pt-BR', 'ru-RU'],
         fontStyles: ['modern', 'bold', 'large', 'vanilla'],
-        unfocusedAudioModes: ['keep', 'duck', 'mute'],
-        outOfRangeModes: ['mute_keep', 'keep_playing', 'stop']
+        unfocusedAudioModes: ['keep', 'attenuate', 'mute'],
+        outOfRangeModes: ['mute_keep', 'keep', 'stop']
       }
     };
   }

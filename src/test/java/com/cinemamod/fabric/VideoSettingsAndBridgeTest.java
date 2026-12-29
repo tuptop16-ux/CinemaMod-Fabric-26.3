@@ -12,12 +12,13 @@ class VideoSettingsAndBridgeTest {
 
     @Test
     void testLegacyV2634PropertiesMigration() {
+        // Legacy v26.3.4 defaulted mute-while-alt-tabbed=true; migration must keep minimized/unfocused audio audible.
         Properties legacyMute = new Properties();
         legacyMute.setProperty("mute-while-alt-tabbed", "true");
-        VideoSettings sMute = new VideoSettings();
-        sMute.loadFromProperties(legacyMute);
-        assertEquals("mute", sMute.getUnfocusedAudioMode());
-        assertTrue(sMute.isMuteWhenAltTabbed());
+        VideoSettings sMigrated = new VideoSettings();
+        sMigrated.loadFromProperties(legacyMute);
+        assertEquals("keep", sMigrated.getUnfocusedAudioMode());
+        assertFalse(sMigrated.isMuteWhenAltTabbed());
 
         Properties legacyKeep = new Properties();
         legacyKeep.setProperty("mute-while-alt-tabbed", "false");
@@ -26,7 +27,15 @@ class VideoSettingsAndBridgeTest {
         assertEquals("keep", sKeep.getUnfocusedAudioMode());
         assertFalse(sKeep.isMuteWhenAltTabbed());
 
-        // New key takes priority if both exist
+        // Explicit modern unfocused-audio-mode is strictly respected.
+        Properties modernMute = new Properties();
+        modernMute.setProperty("mute-while-alt-tabbed", "false");
+        modernMute.setProperty("unfocused-audio-mode", "mute");
+        VideoSettings sExplicitMute = new VideoSettings();
+        sExplicitMute.loadFromProperties(modernMute);
+        assertEquals("mute", sExplicitMute.getUnfocusedAudioMode());
+        assertTrue(sExplicitMute.isMuteWhenAltTabbed());
+
         Properties modern = new Properties();
         modern.setProperty("mute-while-alt-tabbed", "true");
         modern.setProperty("unfocused-audio-mode", "attenuate");
@@ -34,6 +43,13 @@ class VideoSettingsAndBridgeTest {
         sAttenuate.loadFromProperties(modern);
         assertEquals("attenuate", sAttenuate.getUnfocusedAudioMode());
         assertFalse(sAttenuate.isMuteWhenAltTabbed());
+
+        // Enabling backgroundPlayback unmutes "mute" -> "keep", while preserving "attenuate".
+        sExplicitMute.setBackgroundPlayback(true);
+        assertEquals("keep", sExplicitMute.getUnfocusedAudioMode());
+        assertFalse(sExplicitMute.isMuteWhenAltTabbed());
+        sAttenuate.setBackgroundPlayback(true);
+        assertEquals("attenuate", sAttenuate.getUnfocusedAudioMode());
     }
 
     @Test

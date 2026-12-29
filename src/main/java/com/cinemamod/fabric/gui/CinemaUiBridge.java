@@ -486,7 +486,12 @@ public final class CinemaUiBridge extends CefMessageRouterHandlerAdapter {
                     modClient.getScreenManager().applyVolumeToAll();
                 }
             }
-            case "muteWhenAltTabbed" -> settings.setMuteWhenAltTabbed(asBool(val));
+            case "muteWhenAltTabbed" -> {
+                settings.setMuteWhenAltTabbed(asBool(val));
+                if (modClient != null && modClient.getScreenManager() != null) {
+                    modClient.getScreenManager().applyVolumeToAll();
+                }
+            }
             case "hideCrosshair" -> settings.setHideCrosshair(asBool(val));
             case "browserResolution" -> {
                 settings.setBrowserResolution(val.getAsInt());

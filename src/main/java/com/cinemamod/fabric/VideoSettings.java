@@ -163,6 +163,9 @@ public class VideoSettings {
 
     public void setBackgroundPlayback(boolean backgroundPlayback) {
         this.backgroundPlayback = backgroundPlayback;
+        if (backgroundPlayback && "mute".equalsIgnoreCase(this.unfocusedAudioMode)) {
+            setUnfocusedAudioMode("keep");
+        }
     }
 
     public String getUnfocusedAudioMode() {
@@ -728,10 +731,9 @@ public class VideoSettings {
         setVolume(parseFloatOrDefault(properties.getProperty("volume"), 0.5f));
         if (properties.containsKey("unfocused-audio-mode")) {
             setUnfocusedAudioMode(properties.getProperty("unfocused-audio-mode", "keep"));
-        } else if (properties.containsKey("mute-while-alt-tabbed")) {
-            boolean legacyMute = Boolean.parseBoolean(properties.getProperty("mute-while-alt-tabbed", "false"));
-            setMuteWhenAltTabbed(legacyMute);
         } else {
+            // Upgrading from legacy v26.3.4 (which defaulted mute-while-alt-tabbed=true):
+            // keep audio audible when minimized/Alt-Tabbed unless explicitly muted in v26.3.5+.
             setUnfocusedAudioMode("keep");
         }
         hideCrosshair = Boolean.parseBoolean(properties.getProperty("hide-crosshair-while-screen-loaded", "true"));
